@@ -1,0 +1,22 @@
+[package]
+name = "batuss"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+dev = ["dep:hidapi", "dep:windows", "dep:windows-collections", "dep:windows-future"]
+simulator = ["dev"]
+
+[[bin]]
+name = "Batuss-Dev"
+path = "src/main.rs"
+required-features = ["dev"]
+
+[dependencies]
+hidapi = { version = "2.6", default-features = false, features = ["windows-native"], optional = true }
+windows = { version = "0.62", features = ["Devices_Enumeration", "Win32_System_WinRT", "Win32_UI_Input_XboxController", "Devices_Bluetooth_GenericAttributeProfile", "Storage_Streams", "Devices_HumanInterfaceDevice"], optional = true }
+
+windows-collections = { version = "0.3", optional = true }
+
+windows-future = { version = "0.3", optional = true }
