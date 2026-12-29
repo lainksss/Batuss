@@ -4,6 +4,10 @@ Windows 11 peripheral battery monitor, early hardware qualification build.
 The current deliverable is a one-shot DEV console. The default build contains
 the battery model only. No tray application, installer or startup entry yet.
 
+**AI-assisted development.** Batuss is built with help from OpenAI Codex for
+protocol research, Rust implementation, automated tests and documentation.
+Battery readings run locally and require no AI service.
+
 ## Build and run
 
 Tested with Rust 1.101.0 stable (x86_64-pc-windows-msvc), Visual Studio
@@ -47,7 +51,6 @@ BlackShark V2 HyperSpeed, Orochi V2 and NK 373B:1216.
 - Selected [Razer](https://github.com/openrazer/openrazer/blob/master/driver/razermouse_driver.c) mouse receivers using transaction 0x1F, [SteelSeries](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/steelseries.cpp) Aerox, Prime and Arctis, Cooler Master MM712/MM731, MSI GM31 and Versa 300 Elite, ROCCAT Kone Pro Air and Syn Max Air.
 - [ASUS ROG](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/rog.cpp) mice and keyboards, [Evision](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/atk_keyboard.cpp) keyboards, CHERRY, MCHOSE GLW and [MAONO PD200W](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/maono.cpp).
 - Passive [DualShock 4 and DualSense](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c) and [Switch Pro](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-nintendo.c) readings. Reduced Bluetooth reports may lack battery data. Batuss never switches the controller into another input mode.
-
 - [Razer keyboards](https://github.com/openrazer/openrazer/blob/master/driver/razerkbd_driver.h) including selected BlackWidow, DeathStalker and Joro receivers share the mouse battery query with model-specific transaction IDs.
 - [AULA F75/F87 Pro/F99 and related receivers](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/aula.cpp), RK-S98/M75, AJAZZ AK992, [NuPhy WH80](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/nuphy.cpp), additional [CHERRY](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/cherry.cpp) keyboards and ROG Strix Scope II 96.
 - [JBL Quantum](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/jbl.cpp) HID v1, [Logitech G735](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/logitech_g735.cpp) and [Sony PULSE 3D, Gold, Platinum and INZONE H5/H7/H9 in PS mode](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/sony_pulse3d.cpp). Sony requires the receiver to return a current input report on demand.
@@ -58,10 +61,26 @@ listed as tested locally above have been checked with Batuss on this PC.
 See the [USB matching rules](src/devices/reports/catalog.rs) and [packet decoders](src/devices/reports/packets.rs).
 The catalog is compiled into the DEV executable. No online lookup is performed.
 
-Protocol references include BatteryHub
-[Logitech](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/logitech.cpp)
-and [HyperX](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/hyperx.cpp)
-and the [Solaar receiver IDs](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/base_usb.py).
+## Credits and protocol references
+
+Thanks to the maintainers and contributors of these projects. Their work helped
+us identify USB vendor and product IDs (VID/PID), select HID interfaces and
+understand how different receivers report battery levels and connection state.
+
+| Project | Brands and devices | What we used as a reference |
+| --- | --- | --- |
+| [krisgfx9/Wireless-Device-Battery-Monitor (BatteryHub)](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) | Logitech, Razer, HyperX, SteelSeries, ASUS ROG, JBL, Sony, MAONO and other families listed above | [Per-family drivers](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/tree/main/src/drivers), device IDs, interface selection, request formats and reply fields. Examples include [Logitech](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/logitech.cpp) and [HyperX](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor/blob/main/src/drivers/hyperx.cpp). |
+| [ahizechi/Battery](https://github.com/ahizechi/Battery) | ATK / NK mice | [ATK BitMouse driver](https://github.com/ahizechi/Battery/blob/main/src/drivers/atk_bitmouse.cpp) for the battery exchange used by the [NK receiver](src/devices/nk.rs) (`373B:1216`). |
+| [openrazer/openrazer](https://github.com/openrazer/openrazer) | Razer mice and keyboards | [Mouse battery queries](https://github.com/openrazer/openrazer/blob/master/driver/razermouse_driver.c), transaction IDs and [keyboard product IDs](https://github.com/openrazer/openrazer/blob/master/driver/razerkbd_driver.h). |
+| [pwr-Solaar/Solaar](https://github.com/pwr-Solaar/Solaar) | Logitech HID++ receivers | [USB receiver IDs](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/base_usb.py) for [receiver detection](src/devices/logitech.rs). |
+| [Sapd/HeadsetControl](https://github.com/Sapd/HeadsetControl) | Logitech G325 | [Reports in issue #581](https://github.com/Sapd/HeadsetControl/issues/581) used to identify the displayed percentage and test the decoder. |
+| [torvalds/linux](https://github.com/torvalds/linux) | Sony DualShock 4, DualSense and Nintendo Switch Pro | Battery fields in the [PlayStation](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-playstation.c) and [Nintendo](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-nintendo.c) HID input reports. |
+
+Batuss groups devices by protocol because several brands can share a receiver
+design and a single brand can use several protocols. The [dispatcher](src/devices/mod.rs)
+routes each interface to a dedicated driver or the [shared report handlers](src/devices/reports/mod.rs).
+The projects above are development references. Batuss declares its Rust dependencies
+in [Cargo.toml](Cargo.toml).
 
 ## Checks
 
