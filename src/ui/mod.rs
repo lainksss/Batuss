@@ -54,6 +54,7 @@ struct Ui {
     offset: usize,
     focus: usize,
     anchor: POINT,
+    moved: Option<POINT>,
     scale: f32,
     rows: usize,
     icons: Vec<u32>,
@@ -65,7 +66,9 @@ struct Ui {
 unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
         ICON | OPEN => {
-            PostMessageW(h, m, w, l);
+            if InSendMessage() != 0 {
+                PostMessageW(h, m, w, l);
+            }
             0
         }
         WM_PAINT => {
@@ -79,7 +82,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             0
         }
         WM_CLOSE => {
-            ShowWindow(h, SW_HIDE);
+            EndMenu();
+            PostQuitMessage(0);
             0
         }
         WM_SETTINGCHANGE | WM_DPICHANGED | WM_THEMECHANGED => {
@@ -93,6 +97,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         _ => DefWindowProcW(h, m, w, l),
     }
 }
+const CLASS: &str = "Batuss-Dev.Tray.1";
+pub fn quit() -> Result<(), Box<dyn std::error::Error>> {
+    // SAFETY: address only our DEV top-level window, even while hidden.
+    unsafe {
+        let h = FindWindowW(wide(CLASS).as_ptr(), null());
+        if !h.is_null() && PostMessageW(h, WM_CLOSE, 0, 0) == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+    }
+    Ok(())
+}
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     if cfg!(feature = "simulator") {
         return Err("Use a DEV build without simulator".into());
@@ -100,7 +115,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     // SAFETY: handles are created and released on this UI thread, no callbacks borrow Ui.
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let class = wide("Batuss-Dev.Tray.1");
+        let class = wide(CLASS);
         let old = FindWindowW(class.as_ptr(), null());
         if !old.is_null() {
             PostMessageW(old, OPEN, 0, 0);
@@ -155,6 +170,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             offset: 0,
             focus: usize::MAX,
             anchor: POINT::default(),
+            moved: None,
             scale: 1.,
             rows: 5,
             icons: vec![],
@@ -185,7 +201,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         u.open(false)
                     }
                 }
-                ICON if msg.lParam as u32 == WM_RBUTTONUP => u.menu(None),
+                ICON if msg.lParam as u32 == WM_RBUTTONUP => u.tray_menu(msg.wParam),
                 ICON => {}
                 OPEN => u.open(true),
 
@@ -220,6 +236,28 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     u.finish(msg.wParam == 13)
                 }
                 WM_KEYDOWN if u.edit.is_null() => u.key(msg.wParam),
+                WM_CLOSE => break,
+                WM_LBUTTONDOWN
+                    if msg.hwnd == h
+                        && (msg.lParam as i16 as f32) < 236. * u.scale
+                        && ((msg.lParam >> 16) as i16 as f32) < 44. * u.scale =>
+                {
+                    let mut before = RECT::default();
+                    GetWindowRect(h, &mut before);
+                    let pos = GetMessagePos();
+                    ReleaseCapture();
+                    SendMessageW(h, WM_NCLBUTTONDOWN, HTCAPTION as usize, pos as isize);
+                    let mut r = RECT::default();
+                    GetWindowRect(h, &mut r);
+                    if r.left != before.left || r.top != before.top {
+                        u.moved = Some(POINT {
+                            x: r.left,
+                            y: r.top,
+                        });
+                        u.layout();
+                        u.paint();
+                    }
+                }
                 WM_MOUSEMOVE if msg.hwnd == h => {
                     let mut event = TRACKMOUSEEVENT {
                         cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
@@ -244,7 +282,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         if u.edit.is_null() {
                             u.key(13)
                         } else {
-                            u.finish(i == u.rows)
+                            u.finish(i == u.rows);
+                            if i == u.rows + 2 {
+                                ShowWindow(h, SW_HIDE);
+                            }
                         }
                     }
                 }
@@ -298,7 +339,12 @@ impl Ui {
         self.focus = usize::MAX;
         let mut p = POINT::default();
         GetCursorPos(&mut p);
-        self.anchor = p;
+        if IsWindowVisible(self.h) == 0 {
+            self.moved = None;
+        }
+        if self.moved.is_none() {
+            self.anchor = p;
+        }
         self.layout();
         ShowWindow(self.h, SW_SHOW);
         SetForegroundWindow(self.h);
@@ -321,7 +367,7 @@ impl Ui {
             (&dark as *const i32).cast(),
             4,
         );
-        let p = self.anchor;
+        let p = self.moved.unwrap_or(self.anchor);
         let mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
@@ -338,8 +384,16 @@ impl Ui {
         self.rows = self.visible().len().clamp(1, 7).min(capacity);
         let w = self.px(350).min(r.right - r.left);
         let ht = self.px(56 + 42 * self.rows as i32);
-        let x = (p.x - w / 2).min(r.right - w - 6).max(r.left);
-        let yy = (p.y - ht - 12).min(r.bottom - ht - 6).max(r.top);
+        let x = self
+            .moved
+            .map_or(p.x - w / 2, |pt| pt.x)
+            .min(r.right - w - 6)
+            .max(r.left);
+        let yy = self
+            .moved
+            .map_or(p.y - ht - 12, |pt| pt.y)
+            .min(r.bottom - ht - 6)
+            .max(r.top);
         SetWindowPos(self.h, HWND_TOPMOST, x, yy, w, ht, SWP_NOACTIVATE);
     }
     fn px(&self, n: i32) -> i32 {

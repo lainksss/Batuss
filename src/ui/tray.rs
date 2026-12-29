@@ -7,10 +7,15 @@ pub(super) unsafe fn custom(d: &Device) -> Option<HICON> {
         return None;
     }
     let pixels = load(&path(d.icon)).ok()?.to_rgba8();
+    rgba_icon(&pixels)
+}
+unsafe fn rgba_icon(pixels: &image::RgbaImage) -> Option<HICON> {
+    let side = pixels.width() as i32;
+    debug_assert_eq!(pixels.height(), pixels.width());
     let data = BITMAPV5HEADER {
         bV5Size: size_of::<BITMAPV5HEADER>() as u32,
-        bV5Width: 64,
-        bV5Height: -64,
+        bV5Width: side,
+        bV5Height: -side,
         bV5Planes: 1,
         bV5BitCount: 32,
         bV5Compression: BI_BITFIELDS,
@@ -39,7 +44,7 @@ pub(super) unsafe fn custom(d: &Device) -> Option<HICON> {
             .add(i)
             .write(u32::from_le_bytes([mul(b), mul(g), mul(r), a]));
     }
-    let mask = CreateBitmap(64, 64, 1, 1, null());
+    let mask = CreateBitmap(side, side, 1, 1, [0u8; 512].as_ptr().cast());
     let icon = CreateIconIndirect(&ICONINFO {
         fIcon: 1,
         hbmColor: bmp,
@@ -77,10 +82,38 @@ unsafe fn icon(d: &Device) -> HICON {
     {
         return i;
     }
-    let screen = GetDC(null_mut());
-    let dc = CreateCompatibleDC(screen);
-    let bmp = CreateCompatibleBitmap(screen, 32, 32);
-    let mask = CreateBitmap(32, 32, 1, 1, [0u8; 128].as_ptr().cast());
+    let dark = panel::is_dark(0, "SystemUsesLightTheme");
+    let Some(pixels) = render(d, dark) else {
+        return null_mut();
+    };
+    rgba_icon(&pixels).unwrap_or_default()
+}
+
+// GDI text drawing does not preserve alpha. Render white coverage on black,
+// then tint that coverage before premultiplying for CreateIconIndirect.
+unsafe fn render(d: &Device, dark: bool) -> Option<image::RgbaImage> {
+    let dc = CreateCompatibleDC(null_mut());
+    if dc.is_null() {
+        return None;
+    }
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: 32,
+            biHeight: -32,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = null_mut();
+    let bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    if bmp.is_null() {
+        DeleteDC(dc);
+        return None;
+    }
     let prev = SelectObject(dc, bmp);
     let rect = |left, top, right, bottom| RECT {
         left,
@@ -89,9 +122,31 @@ unsafe fn icon(d: &Device) -> HICON {
         bottom,
     };
     let r = rect(0, 0, 32, 32);
-    let a = panel::accent(d.reading, true);
-    panel::fill(dc, r, 0x29221e);
+    let a = 0xffffff;
+    panel::fill(dc, r, 0);
     match (d.mode, d.reading) {
+        (4, Some(Battery::Percent(n))) => {
+            if d.icon == 0 {
+                panel::label(
+                    dc,
+                    rect(0, 0, 32, 14),
+                    d.glyph(),
+                    14,
+                    0xffffff,
+                    true,
+                    DT_CENTER,
+                );
+            }
+            panel::label(
+                dc,
+                rect(0, 13, 32, 32),
+                &n.to_string(),
+                if n == 100 { -16 } else { -18 },
+                if n <= 25 { a } else { 0xffffff },
+                false,
+                DT_CENTER,
+            );
+        }
         (1, Some(Battery::Percent(n))) => panel::label(
             dc,
             r,
@@ -103,7 +158,7 @@ unsafe fn icon(d: &Device) -> HICON {
         ),
         (2, Some(Battery::Percent(n))) => {
             panel::fill(dc, rect(3, 8, 28, 24), a);
-            panel::fill(dc, rect(5, 10, 26, 22), 0x29221e);
+            panel::fill(dc, rect(5, 10, 26, 22), 0);
             panel::fill(dc, rect(6, 11, 6 + n as i32 * 19 / 100, 21), a);
             panel::fill(dc, rect(28, 13, 31, 19), a);
         }
@@ -117,18 +172,42 @@ unsafe fn icon(d: &Device) -> HICON {
             DT_CENTER,
         ),
     }
+    GdiFlush();
+    let mut pixels = image::RgbaImage::new(32, 32);
+    let default = if dark { 0xffffff } else { 0x151515 };
+    for (i, p) in pixels.pixels_mut().enumerate() {
+        let [b, g, r, _] = bits.cast::<u32>().add(i).read().to_le_bytes();
+        let coverage = ((u16::from(b) + u16::from(g) + u16::from(r)) / 3) as u8;
+        let tint = match (d.mode, d.reading) {
+            (0, _) => default,
+            (4, _) if i < 14 * 32 => default,
+            (3, _) | (_, Some(Battery::Percent(0..=25))) => panel::accent(d.reading, dark),
+            _ => default,
+        };
+        let [red, green, blue, _] = tint.to_le_bytes();
+        *p = image::Rgba([red, green, blue, coverage]);
+    }
     SelectObject(dc, prev);
-    let i = CreateIconIndirect(&ICONINFO {
-        fIcon: 1,
-        hbmColor: bmp,
-        hbmMask: mask,
-        ..Default::default()
-    });
-    DeleteObject(mask);
     DeleteObject(bmp);
     DeleteDC(dc);
-    ReleaseDC(null_mut(), screen);
-    i
+    if d.mode == 4 && d.icon != 0 && matches!(d.reading, Some(Battery::Percent(_))) {
+        let img = load(&path(d.icon)).ok().map(|img| {
+            img.resize_exact(14, 14, image::imageops::FilterType::Lanczos3)
+                .to_rgba8()
+        });
+        if let Some(img) = img {
+            image::imageops::overlay(&mut pixels, &img, 9, 0);
+        } else {
+            return render(
+                &Device {
+                    icon: 0,
+                    ..d.clone()
+                },
+                dark,
+            );
+        }
+    }
+    Some(pixels)
 }
 unsafe fn send(h: HWND, id: u32, op: u32, ico: HICON, tip: &str) -> bool {
     let mut n = NOTIFYICONDATAW {
@@ -176,8 +255,10 @@ impl Ui {
                 }
                 if d.pin {
                     let i = icon(d);
-                    pinned |= set(k as u32 + 2, i, &tip);
-                    DestroyIcon(i);
+                    if !i.is_null() {
+                        pinned |= set(k as u32 + 2, i, &tip);
+                        DestroyIcon(i);
+                    }
                 }
             }
         }
@@ -206,4 +287,33 @@ pub(super) unsafe fn brand() -> HICON {
         101usize
     };
     LoadIconW(GetModuleHandleW(null()), id as *const u16)
+}
+#[test]
+fn tray_modes_have_transparent_corners_and_visible_content() {
+    for mode in 0..=4 {
+        for dark in [false, true] {
+            let d = Device {
+                mode,
+                kind: 1,
+                reading: Some(Battery::Percent(100)),
+                ..Default::default()
+            };
+            let img = unsafe { render(&d, dark) }.unwrap();
+            for (x, y) in [(0, 0), (31, 0), (0, 31), (31, 31)] {
+                assert_eq!(img[(x, y)][3], 0, "mode {mode}");
+            }
+            assert!(img.pixels().any(|p| p[3] > 128), "mode {mode}");
+            if mode == 4 {
+                for y in [0..14, 14..32] {
+                    assert!(
+                        img.rows()
+                            .skip(y.start)
+                            .take(y.len())
+                            .flatten()
+                            .any(|p| p[3] > 90)
+                    );
+                }
+            }
+        }
+    }
 }

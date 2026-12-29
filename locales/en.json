@@ -1,4 +1,7 @@
 {
+  "combined": "Icon + percentage",
+  "unpin": "Remove from taskbar",
+  "pin_percent": "Show percentage in system tray",
   "refresh": "Refresh",
   "settings": "Settings",
   "quit": "Quit",

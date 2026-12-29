@@ -24,9 +24,31 @@ enables the executable. The standalone `--` passes the remaining arguments
 to Batuss. Without `--tray` or `--watch`, Batuss scans once and exits.
 
 Look for the Batuss icon near the clock or in the hidden icons menu.
-Right-click it and select **Quit** to stop the app before rebuilding.
-Closing the panel with Escape leaves monitoring active. If an instance
-is already running, launching tray mode again opens its settings.
+Drag the panel by its title. Select a device and choose **Show percentage
+in system tray** for each battery you want. Windows can place new icons in
+the overflow menu. Drag them from there to the taskbar to keep them visible.
+Choose **Display → Icon + percentage** to stack the device symbol or imported
+icon above the number in a single transparent tray slot. Numeric icons omit
+the percent sign. Hover for the name and full reading. Qualitative levels
+keep their original labels in the tooltip. Right-click a device icon and
+choose **Remove from taskbar** to unpin only that device. Its panel visibility
+is independent. If the last icon disappears, Batuss restores its main icon.
+
+### Stop Batuss
+
+- Tray mode: right-click a Batuss icon and select **Quit**, or open Settings
+  and choose **… → Quit**. Alt+F4 exits from the open panel. Click **×** in the top-right corner, press Escape or click outside the panel
+  to hide it and keep monitoring active. Click a tray icon to reopen it.
+- Console monitoring (`--watch`): press Ctrl+C in its terminal.
+- To stop a hidden DEV tray instance from another PowerShell window, run
+  the matching executable from the repository root before rebuilding.
+
+~~~powershell
+.\target\release\Batuss-Dev.exe --quit
+~~~
+
+For a debug build use `.\target\debug\Batuss-Dev.exe --quit`.
+Launching tray mode again opens the running instance's settings.
 
 ### Prerequisites
 

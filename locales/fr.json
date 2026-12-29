@@ -1,4 +1,7 @@
 {
+  "combined": "Icône + pourcentage",
+  "unpin": "Retirer de la barre des tâches",
+  "pin_percent": "Afficher le pourcentage près de l’horloge",
   "refresh": "Actualiser",
   "settings": "Paramètres",
   "quit": "Quitter",

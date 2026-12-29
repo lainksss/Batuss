@@ -108,7 +108,7 @@ impl Ui {
         text(
             16,
             0,
-            230,
+            210,
             44,
             if self.settings {
                 t("settings")
@@ -121,18 +121,28 @@ impl Ui {
             0,
         );
         let buttons = if !self.edit.is_null() {
-            ["\u{e73e}", "\u{e711}"]
+            ["\u{e73e}", "\u{e7a7}", "\u{e711}"]
         } else if self.settings {
-            ["\u{e72b}", "\u{e712}"]
+            ["\u{e72b}", "\u{e712}", "\u{e711}"]
         } else {
-            ["\u{e72c}", "\u{e713}"]
+            ["\u{e72c}", "\u{e713}", "\u{e711}"]
         };
         for (i, glyph) in buttons.iter().enumerate() {
-            let x = 272 + 36 * i as i32;
+            let x = 236 + 36 * i as i32;
             if self.focus == self.rows + i {
                 fill(dc, rect(x, 6, 32, 32), hover);
             }
-            text(x, 6, 32, 32, glyph, 16, fg, true, DT_CENTER);
+            text(
+                x,
+                6,
+                32,
+                32,
+                glyph,
+                if i == 2 { 12 } else { 16 },
+                fg,
+                true,
+                DT_CENTER,
+            );
         }
         fill(dc, rect(0, 44, 350, 1), rule);
         if v.is_empty() {
@@ -245,8 +255,8 @@ impl Ui {
     pub(super) fn hit(&self, pos: isize) -> Option<usize> {
         let x = ((pos as i16) as f32 / self.scale) as i32;
         let y = (((pos >> 16) as i16) as f32 / self.scale) as i32;
-        if (5..40).contains(&y) && (272..344).contains(&x) {
-            return Some(self.rows + (x - 272) as usize / 36);
+        if (5..40).contains(&y) && (236..344).contains(&x) {
+            return Some(self.rows + (x - 236) as usize / 36);
         }
         if y >= 49 && (5..344).contains(&x) && self.edit.is_null() {
             let i = (y - 49) as usize / 42;
@@ -257,7 +267,7 @@ impl Ui {
         None
     }
     pub(super) unsafe fn key(&mut self, k: usize) {
-        let count = self.rows + 2;
+        let count = self.rows + 3;
         if self.focus >= count {
             self.focus = if matches!(k, 9 | 40 | 39) {
                 count - 1
@@ -269,13 +279,13 @@ impl Ui {
             27 => {
                 ShowWindow(self.h, SW_HIDE);
             }
-            9 => self.focus = (self.focus + 1) % (self.rows + 2),
+            9 => self.focus = (self.focus + 1) % (self.rows + 3),
             38 if self.focus == 0 => self.scroll(-1),
             38 | 37 => self.focus = self.focus.saturating_sub(1),
             40 if self.focus + 1 == self.rows && self.offset + self.rows < self.visible().len() => {
                 self.scroll(1)
             }
-            40 | 39 => self.focus = (self.focus + 1) % (self.rows + 2),
+            40 | 39 => self.focus = (self.focus + 1) % (self.rows + 3),
             13 | 32 if self.focus < self.rows => {
                 if let Some(&idx) = self.visible().get(self.offset + self.focus) {
                     self.menu(Some(idx));
@@ -288,6 +298,9 @@ impl Ui {
                 }
                 1 if self.settings => self.general(),
                 1 => self.open(true),
+                2 => {
+                    ShowWindow(self.h, SW_HIDE);
+                }
 
                 _ => {}
             },

@@ -28,13 +28,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (verbose, dump) = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [arg] if arg == "--watch" => return app::run(),
         [arg] if arg == "--tray" => return ui::run(),
+        [arg] if arg == "--quit" => return ui::quit(),
         [] => (false, false),
         [arg] if arg == "--list" => (false, false),
         [arg] if arg == "--verbose" => (true, false),
         [arg] if arg == "--dump" => (true, true),
         _ => {
             return Err(
-                "Usage: Batuss-Dev [--list | --verbose | --dump | --watch | --tray]".into(),
+                "Usage: Batuss-Dev [--list | --verbose | --dump | --watch | --tray | --quit]"
+                    .into(),
             );
         }
     };

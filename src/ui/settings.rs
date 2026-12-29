@@ -12,7 +12,15 @@ unsafe fn popup(m: HMENU, h: HWND) -> usize {
     let mut p = POINT::default();
     GetCursorPos(&mut p);
     SetForegroundWindow(h);
-    let id = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, h, null());
+    let id = TrackPopupMenu(
+        m,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+        p.x,
+        p.y,
+        0,
+        h,
+        null(),
+    );
     DestroyMenu(m);
     PostMessageW(h, WM_NULL, 0, 0);
     id as usize
@@ -43,7 +51,12 @@ impl Ui {
             self.c.theme,
         );
         item(m, 30, t("main"), !self.c.hide_main);
+        item(m, 31, t("quit"), false);
         match popup(m, self.h) {
+            31 => {
+                SendMessageW(self.h, WM_CLOSE, 0, 0);
+                return;
+            }
             v @ 10..=12 => {
                 self.c.language = v - 10;
                 self.l = Text::new(self.c.language);
@@ -56,24 +69,49 @@ impl Ui {
         self.sync();
         self.paint()
     }
-    pub(super) unsafe fn menu(&mut self, index: Option<usize>) {
+    pub(super) unsafe fn tray_menu(&mut self, id: usize) {
         let m = CreatePopupMenu();
         let t = |k| self.l.t(k);
-        let Some(i) = index else {
-            item(m, 1, t("refresh"), false);
-            item(m, 2, t("settings"), false);
-            item(m, 3, t("quit"), false);
-            match popup(m, self.h) {
-                1 => {
-                    let _ = self.tx.send(Event::Change);
-                }
-                2 => self.open(true),
-                3 => PostQuitMessage(0),
-                _ => {}
+        let index = id
+            .checked_sub(2)
+            .filter(|&i| self.c.devices.get(i).is_some_and(|d| d.pin));
+        if let Some(i) = index {
+            item(
+                m,
+                4,
+                &format!("{} · {}", t("unpin"), self.c.devices[i].name()),
+                false,
+            );
+            AppendMenuW(m, MF_SEPARATOR, 0, null());
+        }
+        item(m, 1, t("refresh"), false);
+        item(m, 2, t("settings"), false);
+        item(m, 3, t("quit"), false);
+        match popup(m, self.h) {
+            1 => {
+                let _ = self.tx.send(Event::Change);
             }
-            return;
-        };
+            4 => {
+                if let Some(i) = index {
+                    self.c.devices[i].pin = false;
+                    self.save();
+                    self.sync();
+                    self.paint();
+                }
+            }
+            2 => self.open(true),
+            3 => {
+                SendMessageW(self.h, WM_CLOSE, 0, 0);
+            }
+            _ => {}
+        }
+    }
+    pub(super) unsafe fn menu(&mut self, index: Option<usize>) {
+        let Some(i) = index else { return };
+        let m = CreatePopupMenu();
+        let t = |k| self.l.t(k);
         let d = &self.c.devices[i];
+        item(m, 8, t("pin_percent"), d.pin && d.mode == 1);
         item(m, 1, t("show"), !d.hidden);
         item(m, 2, t("pin"), d.pin);
         item(m, 3, t("rename"), false);
@@ -94,7 +132,13 @@ impl Ui {
         group(
             m,
             t("mode"),
-            &[t("icon"), t("number"), t("gauge"), t("colored")],
+            &[
+                t("icon"),
+                t("number"),
+                t("gauge"),
+                t("colored"),
+                t("combined"),
+            ],
             20,
             d.mode,
         );
@@ -105,6 +149,7 @@ impl Ui {
         let count = self.c.devices.len();
         let d = &mut self.c.devices[i];
         match popup(m, self.h) {
+            8 => toggle_number(d),
             1 => d.hidden = !d.hidden,
             2 => d.pin = !d.pin,
             3 => {
@@ -179,7 +224,10 @@ impl Ui {
                 d.kind = v - 10;
                 d.icon = 0;
             }
-            v @ 20..=23 => d.mode = v - 20,
+            v @ 20..=24 => {
+                d.mode = v - 20;
+                d.pin = true;
+            }
             _ => return,
         }
         self.save();
@@ -207,4 +255,18 @@ impl Ui {
         SetFocus(self.h);
         self.paint();
     }
+}
+fn toggle_number(d: &mut Device) {
+    d.pin = !(d.pin && d.mode == 1);
+    d.mode = 1;
+}
+#[test]
+fn pin_numbers_independently() {
+    let mut a = Device::default();
+    let mut b = Device::default();
+    toggle_number(&mut a);
+    toggle_number(&mut b);
+    assert!(a.pin && b.pin && a.mode == 1 && b.mode == 1);
+    toggle_number(&mut a);
+    assert!(!a.pin && b.pin);
 }

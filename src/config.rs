@@ -105,7 +105,7 @@ impl Config {
                     if v.version == 1
                         && v.theme < 3
                         && v.language < 3
-                        && v.devices.iter().all(|d| d.kind <= 5 && d.mode <= 3) =>
+                        && v.devices.iter().all(|d| d.kind <= 5 && d.mode <= 4) =>
                 {
                     return v;
                 }
