@@ -1,3 +1,4 @@
+mod app;
 mod devices;
 mod inventory;
 mod platform;
@@ -22,11 +23,12 @@ fn best(group: &[Collection]) -> &Collection {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (verbose, dump) = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [arg] if arg == "--watch" => return app::run(),
         [] => (false, false),
         [arg] if arg == "--list" => (false, false),
         [arg] if arg == "--verbose" => (true, false),
         [arg] if arg == "--dump" => (true, true),
-        _ => return Err("Usage: Batuss-Dev [--list | --verbose | --dump]".into()),
+        _ => return Err("Usage: Batuss-Dev [--list | --verbose | --dump | --watch]".into()),
     };
     let start = Instant::now();
     let inventory = if cfg!(feature = "simulator") {
@@ -34,6 +36,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         platform::scan(dump)?
     };
+    display(&inventory, verbose, dump, start);
+    Ok(())
+}
+fn display(inventory: &inventory::Inventory, verbose: bool, dump: bool, start: Instant) {
     println!(
         "Batuss DEV | {}",
         if cfg!(feature = "simulator") {
@@ -88,7 +94,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         inventory.groups.len(),
         start.elapsed()
     );
-    Ok(())
 }
 
 #[test]

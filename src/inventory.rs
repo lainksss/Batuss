@@ -1,6 +1,6 @@
 use batuss::Battery;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Collection {
     pub container: Option<u128>,
     pub product: String,
@@ -38,7 +38,7 @@ impl Collection {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Inventory {
     pub groups: Vec<Vec<Collection>>,
 }

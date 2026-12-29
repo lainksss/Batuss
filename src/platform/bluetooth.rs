@@ -144,7 +144,7 @@ impl Connections {
         }
     }
 
-    pub fn scan(&self, inventory: &mut Inventory, dump: bool) {
+    pub fn scan(&self, inventory: &mut Inventory, dump: bool, retries: &mut super::Retries) {
         for (info, container, is_le) in &self.endpoints {
             let container = *container;
             let Ok(id) = info.Id() else { continue };
@@ -157,10 +157,13 @@ impl Connections {
             } else if dump {
                 ("Bluetooth", level.map_err(|e| format!("{:?}", e.code())))
             } else if *is_le {
-                (
-                    "Bluetooth GATT",
-                    read(&id).map_err(|e| format!("{:?}", e.code())),
-                )
+                let key = id.to_string();
+                if retries.skip(&key) {
+                    continue;
+                }
+                let level = read(&id).map_err(|e| format!("{:?}", e.code()));
+                retries.record(key, &level);
+                ("Bluetooth GATT", level)
             } else {
                 continue;
             };

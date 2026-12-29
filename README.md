@@ -1,7 +1,7 @@
 # Batuss
 
 Windows 11 peripheral battery monitor, early hardware qualification build.
-The current deliverable is a one-shot DEV console. The default build contains
+The current deliverable is a DEV console with one-shot and continuous modes. The default build contains
 the battery model only. No tray application, installer or startup entry yet.
 
 **AI-assisted development.** Batuss is built with help from OpenAI Codex for
@@ -17,6 +17,7 @@ after installation, open a fresh terminal.
 
 ~~~powershell
 cargo run --locked --features dev
+cargo run --locked --features dev -- --watch
 cargo run --locked --features dev -- --list
 cargo run --locked --features dev -- --dump
 cargo run --locked --features dev -- --verbose
@@ -34,6 +35,23 @@ devices and HID Battery Strength and [RelativeStateOfCharge](https://www.usb.org
   Bluetooth endpoints and Windows readings. It skips vendor commands and GATT
   reads. A USB receiver in this view does not prove a wireless link.
 - The simulator uses synthetic inputs and skips hardware access.
+
+### Continuous monitoring (DEV)
+
+Run `Batuss-Dev.exe --watch` and press Ctrl+C to stop. The console logs
+snapshots. After an invalidation, previous lines are historical only.
+Windows device, battery and power notifications trigger rediscovery after
+650 ms of quiet. Suspend pauses scheduling. Resume forces rediscovery.
+One worker serializes reads. Results from older connections and batches
+taking over 15 seconds are discarded. An outstanding native call may still
+need to return before the worker can take another job.
+
+Every five minutes the worker checks cached HID targets, connected BLE
+endpoints and XInput slots without repeating global USB or Bluetooth discovery.
+Windows property readings rely on change notifications. Repeated vendor HID
+and GATT failures extend retry intervals up to 40 minutes. A receiver can
+stay present after its wireless device disconnects, so detection may wait
+for the next query. The simulator only supports one-shot scans.
 
 USB receiver queries can wake devices. Batuss checks Windows and standard HID
 readings before trying recognized vendor protocols. Tested locally with Razer

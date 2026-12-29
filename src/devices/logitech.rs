@@ -30,27 +30,27 @@ fn slots(pid: u16) -> Option<u8> {
 }
 
 impl Receivers {
-    pub fn register(&mut self, api: &HidApi, info: &DeviceInfo, container: Option<u128>) {
+    pub fn register(&mut self, api: &HidApi, info: &DeviceInfo, container: Option<u128>) -> bool {
         if info.vendor_id() != 0x046d || !matches!(info.bus_type(), BusType::Usb) {
-            return;
+            return false;
         }
         let (Some(id), Some(count)) = (container, slots(info.product_id())) else {
-            return;
+            return false;
         };
         let size = match (info.usage_page(), info.usage()) {
             (0xff00, 1) => 7,
             (0xff00, 2) | (0xff43, 0x0202) => 20,
-            _ => return,
+            _ => return false,
         };
         let Some(caps) = FeaturePort::open(&info.path().to_string_lossy()).and_then(|p| p.caps())
         else {
-            return;
+            return false;
         };
         if caps.OutputReportByteLength != size || caps.InputReportByteLength != size {
-            return;
+            return false;
         }
         let Ok(device) = api.open_path(info.path()) else {
-            return;
+            return false;
         };
         let ports = self.0.entry(id).or_default();
         ports.slots = count;
@@ -59,6 +59,7 @@ impl Receivers {
         } else {
             ports.long = Some(device)
         }
+        true
     }
 
     pub fn scan(self, inventory: &mut Inventory) {

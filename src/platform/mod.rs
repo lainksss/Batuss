@@ -1,4 +1,5 @@
 mod bluetooth;
+pub mod events;
 pub(crate) mod feature;
 mod standard_hid;
 mod xinput;
@@ -138,73 +139,134 @@ fn windows_levels(
 }
 
 pub fn scan(dump: bool) -> std::result::Result<Inventory, Box<dyn std::error::Error>> {
-    let mut inventory = Inventory::default();
-    xinput::scan(&mut inventory);
     // SAFETY: this CLI owns the calling thread and balances successful initialization below.
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
-    let links = bluetooth::Connections::discover();
-    for (kind, filter) in [
-        (
-            DeviceInformationKind::DeviceContainer,
-            "System.Devices.Connected:=System.StructuredQueryType.Boolean#True",
-        ),
-        (
-            DeviceInformationKind::Device,
-            "System.Devices.Present:=System.StructuredQueryType.Boolean#True",
-        ),
-    ] {
-        if let Err(e) = windows_levels(dump, &links, &mut inventory, kind, filter) {
-            eprintln!("Windows enumeration {kind:?}: {:?}", e.code());
-        }
-    }
-    links.scan(&mut inventory, dump);
-    if let Err(e) = hid_scan(dump, &links, &mut inventory) {
-        eprintln!("HID enumeration: {e}");
-    }
-    // SAFETY: all WinRT objects were dropped on this thread before teardown.
+    let result = Targets::discover(dump).and_then(|mut t| t.read(dump));
     unsafe { RoUninitialize() };
-    Ok(inventory)
+    result
 }
 
-fn hid_scan(
-    dump: bool,
-    links: &bluetooth::Connections,
-    inventory: &mut Inventory,
-) -> hidapi::HidResult<()> {
-    let api = HidApi::new()?;
-    let mut pending = Vec::new();
-    for device in api
-        .device_list()
-        .filter(|d| matches!(d.bus_type(), BusType::Usb | BusType::Bluetooth))
-    {
-        let (container, battery) = match properties(&device.path().to_string_lossy()) {
-            Ok((id, result)) => (id, result.map_err(|e| format!("{:?}", e.code()))),
-            Err(error) => (None, Err(format!("metadata {:?}", error.code()))),
-        };
-        if !links.allows(container, matches!(device.bus_type(), BusType::Bluetooth)) {
-            continue;
+type ScanResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+#[derive(Default)]
+pub(super) struct Retries(std::collections::HashMap<String, (u8, u8)>);
+impl Retries {
+    fn skip(&mut self, key: &str) -> bool {
+        if let Some((_, remaining)) = self.0.get_mut(key)
+            && *remaining > 0
+        {
+            *remaining -= 1;
+            return true;
         }
-        if dump {
-            let reports = feature::FeaturePort::open(&device.path().to_string_lossy())
-                .and_then(|port| port.caps())
-                .map(|caps| {
-                    [
-                        caps.InputReportByteLength,
-                        caps.OutputReportByteLength,
-                        caps.FeatureReportByteLength,
-                    ]
-                });
-            add_hid(inventory, device, container, "Windows", battery, reports);
+        false
+    }
+    fn record(&mut self, key: String, level: &std::result::Result<Battery, String>) {
+        if matches!(
+            level,
+            Err(_) | Ok(Battery::Unavailable | Battery::Invalid(_))
+        ) {
+            let (count, remaining) = self.0.entry(key).or_default();
+            *count = (*count + 1).min(4);
+            *remaining = (1 << (*count - 1)) - 1;
         } else {
-            pending.push((device, container, battery));
+            self.0.remove(&key);
         }
     }
-    // Read Windows metadata for all siblings before opening vendor interfaces.
-    pending.sort_by_key(|(_, _, level)| !matches!(level, Ok(Battery::Percent(_))));
-    let mut fallback = Vec::new();
-    for (device, container, battery) in pending {
-        let (source, battery) =
-            if inventory.has_reading(container) || matches!(battery, Ok(Battery::Percent(_))) {
+}
+#[test]
+fn retry_isolated_by_interface() {
+    let mut r = Retries::default();
+    for _ in 0..2 {
+        r.record("a".into(), &Ok(Battery::Unavailable));
+    }
+    assert!(!r.skip("b"));
+    assert!(r.skip("a"));
+    assert!(!r.skip("a"));
+    r.record("a".into(), &Ok(Battery::Percent(0)));
+    assert!(r.0.is_empty());
+}
+pub struct Targets {
+    retries: Retries,
+    windows: Inventory,
+    links: bluetooth::Connections,
+    api: HidApi,
+    paths: Option<std::collections::HashSet<std::ffi::CString>>,
+}
+impl Targets {
+    pub fn discover(dump: bool) -> ScanResult<Self> {
+        let mut inventory = Inventory::default();
+        let links = bluetooth::Connections::discover();
+        for (kind, filter) in [
+            (
+                DeviceInformationKind::DeviceContainer,
+                "System.Devices.Connected:=System.StructuredQueryType.Boolean#True",
+            ),
+            (
+                DeviceInformationKind::Device,
+                "System.Devices.Present:=System.StructuredQueryType.Boolean#True",
+            ),
+        ] {
+            if let Err(e) = windows_levels(dump, &links, &mut inventory, kind, filter) {
+                eprintln!("Windows enumeration {kind:?}: {:?}", e.code());
+            }
+        }
+        Ok(Self {
+            windows: inventory,
+            links,
+            api: HidApi::new()?,
+            paths: None,
+            retries: Retries::default(),
+        })
+    }
+    pub fn read(&mut self, dump: bool) -> ScanResult<Inventory> {
+        let mut inventory = self.windows.clone();
+        xinput::scan(&mut inventory);
+        self.links.scan(&mut inventory, dump, &mut self.retries);
+        self.hid_scan(dump, &mut inventory)?;
+        Ok(inventory)
+    }
+    fn hid_scan(&mut self, dump: bool, inventory: &mut Inventory) -> hidapi::HidResult<()> {
+        let api = &self.api;
+        let links = &self.links;
+        let mut paths = self.paths.clone().unwrap_or_default();
+        let mut pending = Vec::new();
+        for device in api
+            .device_list()
+            .filter(|d| matches!(d.bus_type(), BusType::Usb | BusType::Bluetooth))
+        {
+            if (self.paths.is_some() && !paths.contains(device.path()))
+                || self.retries.skip(&device.path().to_string_lossy())
+            {
+                continue;
+            }
+            let (container, battery) = match properties(&device.path().to_string_lossy()) {
+                Ok((id, result)) => (id, result.map_err(|e| format!("{:?}", e.code()))),
+                Err(error) => (None, Err(format!("metadata {:?}", error.code()))),
+            };
+            if !links.allows(container, matches!(device.bus_type(), BusType::Bluetooth)) {
+                continue;
+            }
+            if dump {
+                let reports = feature::FeaturePort::open(&device.path().to_string_lossy())
+                    .and_then(|port| port.caps())
+                    .map(|caps| {
+                        [
+                            caps.InputReportByteLength,
+                            caps.OutputReportByteLength,
+                            caps.FeatureReportByteLength,
+                        ]
+                    });
+                add_hid(inventory, device, container, "Windows", battery, reports);
+            } else {
+                pending.push((device, container, battery));
+            }
+        }
+        // Read Windows metadata for all siblings before opening vendor interfaces.
+        pending.sort_by_key(|(_, _, level)| !matches!(level, Ok(Battery::Percent(_))));
+        let mut fallback = Vec::new();
+        for (device, container, battery) in pending {
+            let (source, battery) = if inventory.has_reading(container)
+                || matches!(battery, Ok(Battery::Percent(_)))
+            {
                 ("Windows", battery)
             } else if let Ok(Some(value)) = standard_hid::read(&device.path().to_string_lossy()) {
                 ("HID Battery Strength", Ok(value))
@@ -212,24 +274,33 @@ fn hid_scan(
                 fallback.push((device, container, battery));
                 continue;
             };
-        add_hid(inventory, device, container, source, battery, None);
-    }
-    let mut receivers = crate::devices::logitech::Receivers::default();
-    for (device, container, battery) in fallback {
-        if !inventory.has_reading(container) {
-            receivers.register(&api, device, container);
+            if source != "Windows" || matches!(battery, Ok(Battery::Percent(_))) {
+                paths.insert(device.path().to_owned());
+            }
+            add_hid(inventory, device, container, source, battery, None);
         }
-        let (source, battery) = if inventory.has_reading(container) {
-            ("Windows", battery)
-        } else {
-            crate::devices::check(&api, device).unwrap_or(("Windows", battery))
-        };
-        add_hid(inventory, device, container, source, battery, None);
+        let mut receivers = crate::devices::logitech::Receivers::default();
+        for (device, container, battery) in fallback {
+            if !inventory.has_reading(container) && receivers.register(api, device, container) {
+                paths.insert(device.path().to_owned());
+            }
+            let (source, battery) = if inventory.has_reading(container) {
+                ("Windows", battery)
+            } else {
+                crate::devices::check(api, device).unwrap_or(("Windows", battery))
+            };
+            if source != "Windows" {
+                self.retries
+                    .record(device.path().to_string_lossy().into_owned(), &battery);
+                paths.insert(device.path().to_owned());
+            }
+            add_hid(inventory, device, container, source, battery, None);
+        }
+        self.paths = Some(paths);
+        receivers.scan(inventory);
+        Ok(())
     }
-    receivers.scan(inventory);
-    Ok(())
 }
-
 fn add_hid(
     inventory: &mut Inventory,
     device: &hidapi::DeviceInfo,

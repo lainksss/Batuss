@@ -15,7 +15,7 @@ required-features = ["dev"]
 
 [dependencies]
 hidapi = { version = "2.6", default-features = false, features = ["windows-native"], optional = true }
-windows = { version = "0.62", features = ["Devices_Enumeration", "Win32_System_WinRT", "Win32_UI_Input_XboxController", "Devices_Bluetooth_GenericAttributeProfile", "Storage_Streams", "Devices_HumanInterfaceDevice", "Win32_Devices_HumanInterfaceDevice", "Win32_Storage_FileSystem", "Win32_Security"], optional = true }
+windows = { version = "0.62", features = ["Devices_Enumeration", "Win32_System_WinRT", "Win32_System_Power", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_XboxController", "Devices_Bluetooth_GenericAttributeProfile", "Storage_Streams", "Devices_HumanInterfaceDevice", "Win32_Devices_HumanInterfaceDevice", "Win32_Storage_FileSystem", "Win32_Security"], optional = true }
 
 windows-collections = { version = "0.3", optional = true }
 
