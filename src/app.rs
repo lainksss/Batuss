@@ -42,17 +42,23 @@ impl State {
     }
 }
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    monitor(None)
+}
+pub fn monitor(gui: Option<crate::ui::Bridge>) -> Result<(), Box<dyn std::error::Error>> {
     if cfg!(feature = "simulator") {
         return Err("Watch requires a hardware build".into());
     }
     // SAFETY: both threads own their WinRT apartment for the session.
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
-    let result = session();
+    let result = session(gui);
     unsafe { RoUninitialize() };
     result
 }
-fn session() -> Result<(), Box<dyn std::error::Error>> {
-    let (tx, rx) = mpsc::channel();
+fn session(gui: Option<crate::ui::Bridge>) -> Result<(), Box<dyn std::error::Error>> {
+    let (tx, rx) = gui
+        .as_ref()
+        .map(|g| g.channel.take().unwrap())
+        .unwrap_or_else(mpsc::channel);
     let _listeners = events::listen(tx.clone())?;
     let (jobs, worker) = mpsc::channel::<(u64, bool)>();
     thread::spawn(move || {
@@ -118,10 +124,17 @@ fn session() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let failed = match result {
                     Ok(inv) => {
-                        crate::display(&inv, false, false, start);
+                        if let Some(g) = &gui {
+                            g.push(Some(inv));
+                        } else {
+                            crate::display(&inv, false, false, start);
+                        }
                         false
                     }
                     Err(e) => {
+                        if let Some(g) = &gui {
+                            g.push(Some(Inventory::default()));
+                        }
                         eprintln!("Readings unavailable: {e}");
                         true
                     }
@@ -129,6 +142,9 @@ fn session() -> Result<(), Box<dyn std::error::Error>> {
                 next = Instant::now() + state.interval(failed);
             }
             e => {
+                if let Some(g) = &gui {
+                    g.push(None);
+                }
                 if !rebuild {
                     println!("Readings invalidated. Waiting for fresh data.");
                 }

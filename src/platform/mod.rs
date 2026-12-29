@@ -242,6 +242,9 @@ impl Targets {
                 Ok((id, result)) => (id, result.map_err(|e| format!("{:?}", e.code()))),
                 Err(error) => (None, Err(format!("metadata {:?}", error.code()))),
             };
+            if crate::config::paused(container) {
+                continue;
+            }
             if !links.allows(container, matches!(device.bus_type(), BusType::Bluetooth)) {
                 continue;
             }

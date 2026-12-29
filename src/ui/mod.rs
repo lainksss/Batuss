@@ -1,0 +1,348 @@
+//! All HWND and GDI resources stay on the message thread. Workers only post wakeups.
+#![allow(unsafe_op_in_unsafe_fn)]
+mod panel;
+mod settings;
+mod tray;
+use crate::{
+    app::Event,
+    config::{Config, Device},
+    i18n::Text,
+    inventory::Inventory,
+};
+use batuss::Battery;
+use std::{
+    cell::RefCell,
+    ptr::{null, null_mut},
+    sync::mpsc::{self, Receiver, Sender},
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::Gdi::*,
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+};
+const ICON: u32 = WM_APP + 1;
+const UPDATE: u32 = WM_APP + 2;
+const OPEN: u32 = WM_APP + 3;
+const DRAW: u32 = WM_APP + 4;
+const REBUILD: u32 = WM_APP + 5;
+
+static TASKBAR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub struct Bridge {
+    pub channel: RefCell<Option<(Sender<Event>, Receiver<Event>)>>,
+    hwnd: usize,
+    out: Sender<Option<Inventory>>,
+}
+impl Bridge {
+    pub fn push(&self, i: Option<Inventory>) {
+        if self.out.send(i).is_ok() {
+            unsafe {
+                PostMessageW(self.hwnd as HWND, UPDATE, 0, 0);
+            }
+        }
+    }
+}
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+struct Ui {
+    h: HWND,
+    c: Config,
+    l: Text,
+    settings: bool,
+    loading: bool,
+    offset: usize,
+    focus: usize,
+    anchor: POINT,
+    scale: f32,
+    rows: usize,
+    icons: Vec<u32>,
+    tx: Sender<Event>,
+    rx: Receiver<Option<Inventory>>,
+    edit: HWND,
+    editing: usize,
+}
+unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
+    match m {
+        ICON | OPEN => {
+            PostMessageW(h, m, w, l);
+            0
+        }
+        WM_PAINT => {
+            ValidateRect(h, null());
+            PostMessageW(h, DRAW, 0, 0);
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_ACTIVATE if w & 65535 == 0 => {
+            ShowWindow(h, SW_HIDE);
+            0
+        }
+        WM_CLOSE => {
+            ShowWindow(h, SW_HIDE);
+            0
+        }
+        WM_SETTINGCHANGE | WM_DPICHANGED | WM_THEMECHANGED => {
+            PostMessageW(h, REBUILD, 0, 0);
+            0
+        }
+        _ if m != 0 && m == TASKBAR.load(std::sync::atomic::Ordering::Relaxed) => {
+            PostMessageW(h, REBUILD, 1, 0);
+            0
+        }
+        _ => DefWindowProcW(h, m, w, l),
+    }
+}
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    if cfg!(feature = "simulator") {
+        return Err("Use a DEV build without simulator".into());
+    }
+    // SAFETY: handles are created and released on this UI thread, no callbacks borrow Ui.
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let class = wide("Batuss-Dev.Tray.1");
+        let old = FindWindowW(class.as_ptr(), null());
+        if !old.is_null() {
+            PostMessageW(old, OPEN, 0, 0);
+            return Ok(());
+        }
+        TASKBAR.store(
+            RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let inst = GetModuleHandleW(null());
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            hInstance: inst,
+            hIcon: tray::brand(),
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            lpszClassName: class.as_ptr(),
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+        let h = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            class.as_ptr(),
+            wide("Batuss DEV").as_ptr(),
+            WS_POPUP | WS_BORDER | WS_CLIPCHILDREN,
+            0,
+            0,
+            390,
+            300,
+            null_mut(),
+            null_mut(),
+            inst,
+            null(),
+        );
+        if h.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let (tx, worker) = mpsc::channel();
+        let (out, rx) = mpsc::channel();
+        let bridge = Bridge {
+            channel: RefCell::new(Some((tx.clone(), worker))),
+            hwnd: h as usize,
+            out,
+        };
+        let c = Config::load();
+        c.filters();
+        let mut u = Ui {
+            h,
+            l: Text::new(c.language),
+            c,
+            settings: false,
+            loading: true,
+            offset: 0,
+            focus: usize::MAX,
+            anchor: POINT::default(),
+            scale: 1.,
+            rows: 5,
+            icons: vec![],
+            tx,
+            rx,
+            edit: null_mut(),
+            editing: 0,
+        };
+        u.sync();
+        if u.icons.is_empty() {
+            return Err("Could not register tray icon".into());
+        }
+        std::thread::spawn(move || {
+            let id = bridge.hwnd;
+            if let Err(e) = crate::app::monitor(Some(bridge)) {
+                eprintln!("{e}");
+                PostMessageW(id as HWND, WM_APP + 9, 0, 0);
+            }
+        });
+        u.open(false);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            match msg.message {
+                ICON if msg.lParam as u32 == WM_LBUTTONUP => {
+                    if IsWindowVisible(h) != 0 {
+                        ShowWindow(h, SW_HIDE);
+                    } else {
+                        u.open(false)
+                    }
+                }
+                ICON if msg.lParam as u32 == WM_RBUTTONUP => u.menu(None),
+                ICON => {}
+                OPEN => u.open(true),
+
+                UPDATE => {
+                    while let Ok(data) = u.rx.try_recv() {
+                        u.loading = data.is_none();
+                        if let Some(inv) = data
+                            && u.c.update(inv)
+                        {
+                            u.save();
+                        }
+                    }
+                    u.sync();
+                    if IsWindowVisible(h) != 0 {
+                        u.layout();
+                    }
+                    u.paint();
+                }
+                REBUILD | WM_THEMECHANGED => {
+                    if msg.wParam == 1 {
+                        u.icons.clear();
+                    }
+                    u.sync();
+                    if IsWindowVisible(h) != 0 {
+                        u.layout();
+                    }
+                    u.paint();
+                }
+                DRAW => u.paint(),
+                WM_MOUSEWHEEL => u.scroll(if (msg.wParam as i32) < 0 { 1 } else { -1 }),
+                WM_KEYDOWN if !u.edit.is_null() && [13, 27].contains(&msg.wParam) => {
+                    u.finish(msg.wParam == 13)
+                }
+                WM_KEYDOWN if u.edit.is_null() => u.key(msg.wParam),
+                WM_MOUSEMOVE if msg.hwnd == h => {
+                    let mut event = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: h,
+                        dwHoverTime: 0,
+                    };
+                    TrackMouseEvent(&mut event);
+                    let next = u.hit(msg.lParam).unwrap_or(usize::MAX);
+                    if next != u.focus {
+                        u.focus = next;
+                        u.paint();
+                    }
+                }
+                0x02a3 if msg.hwnd == h => {
+                    u.focus = usize::MAX;
+                    u.paint();
+                }
+                WM_LBUTTONUP if msg.hwnd == h => {
+                    if let Some(i) = u.hit(msg.lParam) {
+                        u.focus = i;
+                        if u.edit.is_null() {
+                            u.key(13)
+                        } else {
+                            u.finish(i == u.rows)
+                        }
+                    }
+                }
+                m if m == WM_APP + 9 => {
+                    u.alert("unknown");
+                    break;
+                }
+                _ => {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+        }
+        u.remove_icons();
+        DestroyWindow(h);
+    }
+    Ok(())
+}
+impl Ui {
+    fn visible(&self) -> Vec<usize> {
+        self.c
+            .devices
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| self.settings || (!self.loading && !d.hidden && d.reading.is_some()))
+            .map(|(i, _)| i)
+            .collect()
+    }
+    unsafe fn alert(&self, k: &str) {
+        MessageBoxW(
+            self.h,
+            wide(self.l.t(k)).as_ptr(),
+            wide("Batuss DEV").as_ptr(),
+            MB_ICONWARNING,
+        );
+    }
+    unsafe fn save(&self) {
+        if self.c.filters() {
+            let _ = self.tx.send(Event::Change);
+        }
+        if self.c.save().is_err() {
+            self.alert("save")
+        }
+    }
+    unsafe fn open(&mut self, settings: bool) {
+        if !self.edit.is_null() {
+            self.finish(false);
+        }
+        self.settings = settings;
+        self.offset = 0;
+        self.focus = usize::MAX;
+        let mut p = POINT::default();
+        GetCursorPos(&mut p);
+        self.anchor = p;
+        self.layout();
+        ShowWindow(self.h, SW_SHOW);
+        SetForegroundWindow(self.h);
+        SetFocus(self.h);
+        self.paint();
+    }
+    unsafe fn layout(&mut self) {
+        use windows_sys::Win32::Graphics::Dwm::*;
+        let radius = DWMWCP_ROUND;
+        let dark = panel::dark(self.c.theme) as i32;
+        DwmSetWindowAttribute(
+            self.h,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&radius as *const i32).cast(),
+            4,
+        );
+        DwmSetWindowAttribute(
+            self.h,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            (&dark as *const i32).cast(),
+            4,
+        );
+        let p = self.anchor;
+        let mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(mon, &mut info);
+        let r = info.rcWork;
+        let mut dpi = 96;
+        let mut y = 96;
+        GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi, &mut y);
+        self.scale = dpi as f32 / 96.;
+        let capacity =
+            (((r.bottom - r.top - 24) as f32 / self.scale - 56.) / 42.).clamp(1., 7.) as usize;
+        self.rows = self.visible().len().clamp(1, 7).min(capacity);
+        let w = self.px(350).min(r.right - r.left);
+        let ht = self.px(56 + 42 * self.rows as i32);
+        let x = (p.x - w / 2).min(r.right - w - 6).max(r.left);
+        let yy = (p.y - ht - 12).min(r.bottom - ht - 6).max(r.top);
+        SetWindowPos(self.h, HWND_TOPMOST, x, yy, w, ht, SWP_NOACTIVATE);
+    }
+    fn px(&self, n: i32) -> i32 {
+        (n as f32 * self.scale).round() as i32
+    }
+}

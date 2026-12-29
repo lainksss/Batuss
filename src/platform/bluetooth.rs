@@ -149,7 +149,7 @@ impl Connections {
             let container = *container;
             let Ok(id) = info.Id() else { continue };
             let (_, level) = metadata(info).unwrap_or((None, Ok(Battery::Unavailable)));
-            if inventory.has_reading(container) {
+            if crate::config::paused(container) || inventory.has_reading(container) {
                 continue;
             }
             let (source, reading) = if let Ok(Battery::Percent(n)) = level {

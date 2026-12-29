@@ -1,30 +1,70 @@
 # Batuss
 
 Windows 11 peripheral battery monitor, early hardware qualification build.
-The current deliverable is a DEV console with one-shot and continuous modes. The default build contains
-the battery model only. No tray application, installer or startup entry yet.
+The current deliverable is a DEV executable with console and Windows tray modes. The default build contains
+the battery model only. No installer or startup entry yet.
 
 **AI-assisted development.** Batuss is built with help from OpenAI Codex for
 protocol research, Rust implementation, automated tests and documentation.
 Battery readings run locally and require no AI service.
 
-## Build and run
+## Run Batuss in development
 
-Tested with Rust 1.101.0 stable (x86_64-pc-windows-msvc), Visual Studio
-2022 Build Tools (MSVC v143 x64) and Windows 11 SDK 10.0.26100.
-Run in PowerShell from the repository root. If Cargo is missing from PATH
-after installation, open a fresh terminal.
+### Start the Windows panel
+
+Open PowerShell in the repository root (the folder containing `Cargo.toml`).
+With the prerequisites below installed, run this single command.
 
 ~~~powershell
-cargo run --locked --features dev
-cargo run --locked --features dev -- --watch
-cargo run --locked --features dev -- --list
-cargo run --locked --features dev -- --dump
-cargo run --locked --features dev -- --verbose
-cargo run --locked --features dev,simulator
-cargo build --locked --release --features dev
-.\target\release\Batuss-Dev.exe
+cargo run --locked --features dev -- --tray
 ~~~
+
+Cargo builds and starts `Batuss-Dev.exe` in debug mode. The `dev` feature
+enables the executable. The standalone `--` passes the remaining arguments
+to Batuss. Without `--tray` or `--watch`, Batuss scans once and exits.
+
+Look for the Batuss icon near the clock or in the hidden icons menu.
+Right-click it and select **Quit** to stop the app before rebuilding.
+Closing the panel with Escape leaves monitoring active. If an instance
+is already running, launching tray mode again opens its settings.
+
+### Prerequisites
+
+- Windows 11 x64 and the stable Rust MSVC toolchain with Cargo
+  (tested with Rust 1.101.0, `x86_64-pc-windows-msvc`).
+- Visual Studio 2022 Build Tools with **Desktop development with C++**,
+  MSVC v143 x64 and the Windows 11 SDK (tested with 10.0.26100).
+- The build uses the SDK resource compiler for the embedded icons. If
+  discovery fails, set `$env:RC` to the full path of `rc.exe` in PowerShell.
+
+If PowerShell cannot find Cargo after installation, open a new terminal
+and check `cargo --version` and `rustc -Vv`.
+
+### Console and simulator
+
+Choose one command per run. Use Ctrl+C to stop continuous console monitoring.
+
+| Purpose | PowerShell command |
+| --- | --- |
+| Read batteries once | `cargo run --locked --features dev -- --list` |
+| Monitor continuously in the console | `cargo run --locked --features dev -- --watch` |
+| Inspect connected devices | `cargo run --locked --features dev -- --dump` |
+| Show HID interfaces and errors | `cargo run --locked --features dev -- --verbose` |
+| Run a synthetic scan without hardware | `cargo run --locked --features dev,simulator` |
+
+The simulator supports one-shot scans only. Use the `dev` feature alone
+for the tray and continuous monitoring.
+
+### Build and launch an optimized DEV executable
+
+~~~powershell
+cargo build --locked --release --features dev
+.\target\release\Batuss-Dev.exe --tray
+~~~
+
+Use `--watch` instead of `--tray` to run the same binary in the console.
+
+## Battery discovery
 
 One scan combines Windows device and container battery properties, XInput
 controller levels, the Battery Service on paired, connected Bluetooth LE
@@ -35,6 +75,18 @@ devices and HID Battery Strength and [RelativeStateOfCharge](https://www.usb.org
   Bluetooth endpoints and Windows readings. It skips vendor commands and GATT
   reads. A USB receiver in this view does not prove a wireless link.
 - The simulator uses synthetic inputs and skips hardware access.
+
+### Windows tray (DEV)
+
+Click a tray icon to toggle
+the panel. Right-click for refresh, settings or quit. Select a row to rename,
+reorder, show, hide or pin it. Use Settings → General for the language, theme
+and main icon. Arrow keys, Tab, Enter and Escape work in the panel.
+
+DEV stores preferences in `%APPDATA%\Batuss-Dev\config.json`. Devices without
+a Windows container ID have session-only preferences. Imported PNG/ICO files
+are limited to 4 MiB and 2048 × 2048 pixels and stored as 64 × 64 PNGs.
+The [original logo](assets/Batuss.png) is embedded as [multi-size ICO resources](assets/Batuss.rc). The tray selects a contrasting variant for the Windows taskbar theme.
 
 ### Continuous monitoring (DEV)
 

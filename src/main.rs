@@ -1,7 +1,10 @@
 mod app;
+mod config;
 mod devices;
+mod i18n;
 mod inventory;
 mod platform;
+mod ui;
 
 use batuss::Battery;
 use inventory::Collection;
@@ -24,11 +27,16 @@ fn best(group: &[Collection]) -> &Collection {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (verbose, dump) = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [arg] if arg == "--watch" => return app::run(),
+        [arg] if arg == "--tray" => return ui::run(),
         [] => (false, false),
         [arg] if arg == "--list" => (false, false),
         [arg] if arg == "--verbose" => (true, false),
         [arg] if arg == "--dump" => (true, true),
-        _ => return Err("Usage: Batuss-Dev [--list | --verbose | --dump | --watch]".into()),
+        _ => {
+            return Err(
+                "Usage: Batuss-Dev [--list | --verbose | --dump | --watch | --tray]".into(),
+            );
+        }
     };
     let start = Instant::now();
     let inventory = if cfg!(feature = "simulator") {
