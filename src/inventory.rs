@@ -4,6 +4,7 @@ use batuss::Battery;
 pub struct Collection {
     pub container: Option<u128>,
     pub product: String,
+    pub reports: Option<[u16; 3]>,
     pub vid: u16,
     pub pid: u16,
     pub revision: u16,
@@ -23,6 +24,7 @@ impl Collection {
     ) -> Self {
         Self {
             product,
+            reports: None,
             container,
             source,
             battery,
@@ -76,6 +78,7 @@ pub fn simulated() -> Inventory {
     ] {
         inventory.add(Collection {
             container,
+            reports: None,
             product: "Simulated receiver".into(),
             vid: 0xffff,
             pid: 1,

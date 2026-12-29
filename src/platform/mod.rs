@@ -1,4 +1,5 @@
 mod bluetooth;
+pub(crate) mod feature;
 mod standard_hid;
 mod xinput;
 use crate::inventory::{Collection, Inventory};
@@ -78,6 +79,7 @@ fn metadata(info: &DeviceInformation) -> Result<(Option<u128>, Result<Battery>)>
 }
 
 fn windows_levels(
+    dump: bool,
     links: &bluetooth::Connections,
     inventory: &mut Inventory,
     kind: DeviceInformationKind,
@@ -91,7 +93,25 @@ fn windows_levels(
         )?,
     )?;
     for info in devices {
-        let Ok((mut container, Ok(Battery::Percent(n)))) = metadata(&info) else {
+        let Ok((mut container, reading)) = metadata(&info) else {
+            continue;
+        };
+        if dump
+            && kind == DeviceInformationKind::Device
+            && let Ok(id) = info.Id()
+            && let Some((vid, pid)) = usb_parent(&id.to_string())
+        {
+            let mut item = Collection::endpoint(
+                info.Name().unwrap_or_default().to_string(),
+                container,
+                "USB",
+                Ok(Battery::Unavailable),
+            );
+            item.vid = vid;
+            item.pid = pid;
+            inventory.add(item);
+        }
+        let Ok(Battery::Percent(n)) = reading else {
             continue;
         };
         if kind == DeviceInformationKind::DeviceContainer {
@@ -117,7 +137,7 @@ fn windows_levels(
     Ok(())
 }
 
-pub fn scan() -> std::result::Result<Inventory, Box<dyn std::error::Error>> {
+pub fn scan(dump: bool) -> std::result::Result<Inventory, Box<dyn std::error::Error>> {
     let mut inventory = Inventory::default();
     xinput::scan(&mut inventory);
     // SAFETY: this CLI owns the calling thread and balances successful initialization below.
@@ -133,12 +153,12 @@ pub fn scan() -> std::result::Result<Inventory, Box<dyn std::error::Error>> {
             "System.Devices.Present:=System.StructuredQueryType.Boolean#True",
         ),
     ] {
-        if let Err(e) = windows_levels(&links, &mut inventory, kind, filter) {
+        if let Err(e) = windows_levels(dump, &links, &mut inventory, kind, filter) {
             eprintln!("Windows enumeration {kind:?}: {:?}", e.code());
         }
     }
-    links.scan(&mut inventory);
-    if let Err(e) = hid_scan(&links, &mut inventory) {
+    links.scan(&mut inventory, dump);
+    if let Err(e) = hid_scan(dump, &links, &mut inventory) {
         eprintln!("HID enumeration: {e}");
     }
     // SAFETY: all WinRT objects were dropped on this thread before teardown.
@@ -146,7 +166,11 @@ pub fn scan() -> std::result::Result<Inventory, Box<dyn std::error::Error>> {
     Ok(inventory)
 }
 
-fn hid_scan(links: &bluetooth::Connections, inventory: &mut Inventory) -> hidapi::HidResult<()> {
+fn hid_scan(
+    dump: bool,
+    links: &bluetooth::Connections,
+    inventory: &mut Inventory,
+) -> hidapi::HidResult<()> {
     let api = HidApi::new()?;
     let mut pending = Vec::new();
     for device in api
@@ -160,7 +184,20 @@ fn hid_scan(links: &bluetooth::Connections, inventory: &mut Inventory) -> hidapi
         if !links.allows(container, matches!(device.bus_type(), BusType::Bluetooth)) {
             continue;
         }
-        pending.push((device, container, battery));
+        if dump {
+            let reports = feature::FeaturePort::open(&device.path().to_string_lossy())
+                .and_then(|port| port.caps())
+                .map(|caps| {
+                    [
+                        caps.InputReportByteLength,
+                        caps.OutputReportByteLength,
+                        caps.FeatureReportByteLength,
+                    ]
+                });
+            add_hid(inventory, device, container, "Windows", battery, reports);
+        } else {
+            pending.push((device, container, battery));
+        }
     }
     // Read Windows metadata for all siblings before opening vendor interfaces.
     pending.sort_by_key(|(_, _, level)| !matches!(level, Ok(Battery::Percent(_))));
@@ -175,16 +212,21 @@ fn hid_scan(links: &bluetooth::Connections, inventory: &mut Inventory) -> hidapi
                 fallback.push((device, container, battery));
                 continue;
             };
-        add_hid(inventory, device, container, source, battery);
+        add_hid(inventory, device, container, source, battery, None);
     }
+    let mut receivers = crate::devices::logitech::Receivers::default();
     for (device, container, battery) in fallback {
+        if !inventory.has_reading(container) {
+            receivers.register(&api, device, container);
+        }
         let (source, battery) = if inventory.has_reading(container) {
             ("Windows", battery)
         } else {
             crate::devices::check(&api, device).unwrap_or(("Windows", battery))
         };
-        add_hid(inventory, device, container, source, battery);
+        add_hid(inventory, device, container, source, battery, None);
     }
+    receivers.scan(inventory);
     Ok(())
 }
 
@@ -194,8 +236,10 @@ fn add_hid(
     container: Option<u128>,
     source: &'static str,
     battery: std::result::Result<Battery, String>,
+    reports: Option<[u16; 3]>,
 ) {
     inventory.add(Collection {
+        reports,
         source,
         container,
         product: device
@@ -210,4 +254,31 @@ fn add_hid(
         usage: device.usage(),
         battery,
     });
+}
+
+// Keep only VID/PID from physical USB parents. Never print the instance suffix.
+fn usb_parent(instance: &str) -> Option<(u16, u16)> {
+    let mut parts = instance.split('\\');
+    if !parts.next()?.eq_ignore_ascii_case("USB") {
+        return None;
+    }
+    let hardware = parts.next()?.to_ascii_uppercase();
+    let (vid, pid) = hardware.strip_prefix("VID_")?.split_once("&PID_")?;
+    if vid.len() != 4 || pid.len() != 4 {
+        return None;
+    }
+    Some((
+        u16::from_str_radix(vid, 16).ok()?,
+        u16::from_str_radix(pid, 16).ok()?,
+    ))
+}
+
+#[test]
+fn inventory_keeps_only_usb_parents() {
+    assert_eq!(
+        usb_parent(r"USB\VID_03f0&PID_0094\example"),
+        Some((0x03f0, 0x0094))
+    );
+    assert_eq!(usb_parent(r"USB\VID_03F0&PID_0094&MI_01\example"), None);
+    assert_eq!(usb_parent(r"HID\VID_03F0&PID_0094\example"), None);
 }

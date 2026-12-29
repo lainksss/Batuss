@@ -10,8 +10,9 @@ fn best(group: &[Collection]) -> &Collection {
     group
         .iter()
         .max_by_key(|item| match item.battery {
-            Ok(Battery::Percent(_)) => 4,
+            Ok(Battery::Percent(_)) => 5,
             Ok(Battery::Level(_) | Battery::Scale { .. } | Battery::NoBattery) => 4,
+            _ if matches!(item.source, "USB" | "Bluetooth") => 0,
             _ if item.source != "Windows" => 3,
             Err(_) | Ok(Battery::Invalid(_)) => 2,
             _ => 1,
@@ -20,21 +21,25 @@ fn best(group: &[Collection]) -> &Collection {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let verbose = match std::env::args().nth(1).as_deref() {
-        None => false,
-        Some("--verbose") => true,
-        _ => return Err("Usage: Batuss-Dev [--verbose]".into()),
+    let (verbose, dump) = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => (false, false),
+        [arg] if arg == "--list" => (false, false),
+        [arg] if arg == "--verbose" => (true, false),
+        [arg] if arg == "--dump" => (true, true),
+        _ => return Err("Usage: Batuss-Dev [--list | --verbose | --dump]".into()),
     };
     let start = Instant::now();
     let inventory = if cfg!(feature = "simulator") {
         inventory::simulated()
     } else {
-        platform::scan()?
+        platform::scan(dump)?
     };
     println!(
         "Batuss DEV | {}",
         if cfg!(feature = "simulator") {
             "SIMULATED"
+        } else if dump {
+            "Device inventory (no vendor queries)"
         } else {
             "Battery check"
         }
@@ -53,12 +58,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(Battery::Scale { step, maximum }) => format!("{step}/{maximum}"),
             Ok(Battery::NoBattery) => "no battery".into(),
             Ok(Battery::Invalid(n)) => format!("invalid ({n})"),
+            Ok(Battery::Unavailable) if dump => "not queried".into(),
             Ok(Battery::Unavailable) => "unavailable".into(),
             Err(error) => format!("unavailable ({error})"),
         };
         println!("{} | {} | {}", item.product.trim(), status, item.source);
         if verbose {
             for c in group {
+                if c.source == "USB" {
+                    println!("  USB {:04X}:{:04X} {}", c.vid, c.pid, c.product.trim());
+                    continue;
+                }
+                if let Some([input, output, feature]) = c.reports {
+                    println!("  HID reports (bytes) in={input} out={output} feature={feature}");
+                }
                 if c.interface == -1 && c.vid == 0 {
                     println!("  {} {:?}", c.source, c.battery);
                     continue;

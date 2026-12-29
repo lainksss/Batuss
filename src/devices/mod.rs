@@ -1,5 +1,11 @@
+mod gamepad;
+mod headsets;
+mod hyperx;
+pub(crate) mod logitech;
 mod nk;
 mod razer;
+mod razer_mouse;
+mod reports;
 use batuss::Battery;
 use hidapi::{BusType, DeviceInfo, HidApi};
 use std::time::{Duration, Instant};
@@ -27,8 +33,33 @@ fn protocol(vid: u16, pid: u16, page: u16, usage: u16) -> Option<Protocol> {
 }
 
 pub fn check(api: &HidApi, info: &DeviceInfo) -> Option<(&'static str, Result<Battery, String>)> {
+    if let Some(result) = gamepad::check(api, info) {
+        return Some(result);
+    }
     if !matches!(info.bus_type(), BusType::Usb) {
         return None;
+    }
+    if info.vendor_id() == 0x03f0 {
+        return hyperx::check(api, info).map(|result| ("HyperX HID", result));
+    }
+    if let Some(result) = headsets::check(api, info) {
+        return Some(result);
+    }
+    if let Some(tid) = razer_mouse::keyboard_transaction(info.vendor_id(), info.product_id()) {
+        return razer_mouse::probe(&info.path().to_string_lossy(), tid)
+            .map(|result| ("Razer keyboard HID", result));
+    }
+    if razer_mouse::supported(info.vendor_id(), info.product_id()) {
+        if info.product_id() == 0x0094
+            && (info.interface_number(), info.usage_page(), info.usage()) != (0, 1, 2)
+        {
+            return None;
+        }
+        return razer_mouse::probe(&info.path().to_string_lossy(), 0x1f)
+            .map(|result| ("Razer mouse HID", result));
+    }
+    if let Some(result) = reports::check(api, info) {
+        return Some(result);
     }
     let driver = protocol(
         info.vendor_id(),
@@ -48,18 +79,25 @@ fn read(
     driver: &Protocol,
 ) -> Result<Battery, Box<dyn std::error::Error>> {
     let device = api.open_path(info.path())?;
-    let request = (driver.request)();
-    if device.write(&request)? != request.len() {
+    exchange(&device, &(driver.request)(), driver.decode)
+}
+
+fn exchange<T>(
+    device: &hidapi::HidDevice,
+    request: &[u8],
+    decode: impl Fn(&[u8]) -> Option<T>,
+) -> Result<T, Box<dyn std::error::Error>> {
+    if device.write(request)? != request.len() {
         return Err("Incomplete HID request".into());
     }
     let deadline = Instant::now() + Duration::from_millis(650);
-    let mut buffer = [0; 64];
+    let mut buffer = [0; 271];
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
         let n = device.read_timeout(&mut buffer, left.as_millis() as i32)?;
         if n == 0 {
             break;
         }
-        if let Some(value) = (driver.decode)(&buffer[..n]) {
+        if let Some(value) = decode(&buffer[..n]) {
             return Ok(value);
         }
     }

@@ -68,7 +68,7 @@ const CONNECTED: &str = "System.Devices.Aep.IsConnected";
 pub(super) struct Connections {
     paired: HashSet<u128>,
     active: HashSet<u128>,
-    le: Vec<(DeviceInformation, Option<u128>)>,
+    endpoints: Vec<(DeviceInformation, Option<u128>, bool)>,
 }
 
 impl Connections {
@@ -130,8 +130,8 @@ impl Connections {
                     self.active.insert(id);
                 }
             }
-            if connected && is_le {
-                self.le.push((info, id));
+            if connected {
+                self.endpoints.push((info, id, is_le));
             }
         }
         Ok(())
@@ -144,8 +144,8 @@ impl Connections {
         }
     }
 
-    pub fn scan(&self, inventory: &mut Inventory) {
-        for (info, container) in &self.le {
+    pub fn scan(&self, inventory: &mut Inventory, dump: bool) {
+        for (info, container, is_le) in &self.endpoints {
             let container = *container;
             let Ok(id) = info.Id() else { continue };
             let (_, level) = metadata(info).unwrap_or((None, Ok(Battery::Unavailable)));
@@ -154,11 +154,15 @@ impl Connections {
             }
             let (source, reading) = if let Ok(Battery::Percent(n)) = level {
                 ("Windows", Ok(Battery::Percent(n)))
-            } else {
+            } else if dump {
+                ("Bluetooth", level.map_err(|e| format!("{:?}", e.code())))
+            } else if *is_le {
                 (
                     "Bluetooth GATT",
                     read(&id).map_err(|e| format!("{:?}", e.code())),
                 )
+            } else {
+                continue;
             };
             inventory.add(Collection::endpoint(
                 info.Name().unwrap_or_default().to_string(),

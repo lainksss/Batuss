@@ -7,8 +7,9 @@ use windows::{
 };
 
 // USB HID Usage Tables, Generic Device Controls / Battery Strength.
-const PAGE: u16 = 0x06;
-const STRENGTH: u16 = 0x20;
+const STRENGTH: (u16, u16) = (0x06, 0x20);
+// USB HID Power Device Class, Battery System / RelativeStateOfCharge.
+const RELATIVE_CHARGE: (u16, u16) = (0x85, 0x64);
 
 fn percentage(raw: i64, min: i32, max: i32) -> Option<Battery> {
     let (min, max) = (i64::from(min), i64::from(max));
@@ -27,18 +28,43 @@ fn percentage(raw: i64, min: i32, max: i32) -> Option<Battery> {
 
 pub(super) fn read(path: &str) -> Result<Option<Battery>> {
     let device = wait(HidDevice::FromIdAsync(&path.into(), FileAccessMode::Read)?)?;
-    let fields = device.GetNumericControlDescriptions(HidReportType::Feature, PAGE, STRENGTH)?;
-    if fields.Size()? != 1 {
-        return Ok(None);
+    for (page, usage) in [RELATIVE_CHARGE, STRENGTH] {
+        let Ok(fields) = device.GetNumericControlDescriptions(HidReportType::Feature, page, usage)
+        else {
+            continue;
+        };
+        match fields.Size()? {
+            0 => continue,
+            1 => (),
+            _ => return Ok(None),
+        }
+        let field = fields.GetAt(0)?;
+        let report = wait(device.GetFeatureReportByIdAsync(field.ReportId()?)?)?;
+        let raw = report.GetNumericControlByDescription(&field)?.Value()?;
+        if (page, usage) == RELATIVE_CHARGE {
+            return Ok(relative_charge(raw));
+        }
+        return Ok(percentage(
+            raw,
+            field.LogicalMinimum()?,
+            field.LogicalMaximum()?,
+        ));
     }
-    let field = fields.GetAt(0)?;
-    let report = wait(device.GetFeatureReportByIdAsync(field.ReportId()?)?)?;
-    let raw = report.GetNumericControlByDescription(&field)?.Value()?;
-    Ok(percentage(
-        raw,
-        field.LogicalMinimum()?,
-        field.LogicalMaximum()?,
-    ))
+    Ok(None)
+}
+
+fn relative_charge(raw: i64) -> Option<Battery> {
+    (0..=100)
+        .contains(&raw)
+        .then_some(Battery::Percent(raw as u8))
+}
+
+#[test]
+fn charge_uses_percent_even_for_byte_sized_fields() {
+    assert_eq!(relative_charge(81), Some(Battery::Percent(81)));
+    for raw in [-1, 101, 255, 256] {
+        assert_eq!(relative_charge(raw), None);
+    }
 }
 
 #[test]

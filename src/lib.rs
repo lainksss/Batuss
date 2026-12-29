@@ -11,8 +11,11 @@ pub enum Battery {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
     Empty,
+    Critical,
+    Good,
     Low,
     Medium,
+    High,
     Full,
 }
 
