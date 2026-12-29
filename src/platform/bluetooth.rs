@@ -1,10 +1,11 @@
-use super::{keys, metadata, wait};
+use super::{metadata, wait};
 use crate::inventory::{Collection, Inventory};
 use batuss::Battery;
+use std::collections::HashSet;
 use windows::{
     Devices::{
         Bluetooth::{
-            BluetoothCacheMode, BluetoothConnectionStatus, BluetoothLEDevice,
+            BluetoothCacheMode, BluetoothConnectionStatus, BluetoothDevice, BluetoothLEDevice,
             GenericAttributeProfile::{
                 GattCharacteristicUuids, GattCommunicationStatus, GattServiceUuids,
             },
@@ -14,6 +15,8 @@ use windows::{
     Storage::Streams::DataReader,
     core::{HSTRING, Result},
 };
+use windows::{Foundation::IPropertyValue, core::Interface};
+use windows_collections::IIterable;
 
 fn read(id: &HSTRING) -> Result<Battery> {
     let device = wait(BluetoothLEDevice::FromIdAsync(id)?)?;
@@ -58,43 +61,123 @@ fn read(id: &HSTRING) -> Result<Battery> {
     )))
 }
 
-pub(super) fn scan(inventory: &mut Inventory) -> Result<()> {
-    let selector = BluetoothLEDevice::GetDeviceSelectorFromConnectionStatus(
-        BluetoothConnectionStatus::Connected,
-    )?;
-    let devices = wait(
-        DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(
-            &selector,
-            &keys(),
-            DeviceInformationKind::AssociationEndpoint,
-        )?,
-    )?;
-    for info in devices {
-        let Ok(id) = info.Id() else { continue };
-        let Ok(pairing) = info.Pairing() else {
-            continue;
-        };
-        if !pairing.IsPaired().unwrap_or(false) {
-            continue;
-        }
-        let (container, level) = metadata(&info).unwrap_or((None, Ok(Battery::Unavailable)));
-        if inventory.has_reading(container) {
-            continue;
-        }
-        let (source, reading) = if let Ok(Battery::Percent(n)) = level {
-            ("Windows", Ok(Battery::Percent(n)))
-        } else {
+const AEP_ID: &str = "System.Devices.Aep.ContainerId";
+const CONNECTED: &str = "System.Devices.Aep.IsConnected";
+
+#[derive(Default)]
+pub(super) struct Connections {
+    paired: HashSet<u128>,
+    active: HashSet<u128>,
+    le: Vec<(DeviceInformation, Option<u128>)>,
+}
+
+impl Connections {
+    pub fn discover() -> Self {
+        let mut state = Self::default();
+        for (is_le, query) in [
             (
-                "Bluetooth GATT",
-                read(&id).map_err(|e| format!("{:?}", e.code())),
-            )
-        };
-        inventory.add(Collection::endpoint(
-            info.Name().unwrap_or_default().to_string(),
-            container,
-            source,
-            reading,
-        ));
+                false,
+                BluetoothDevice::GetDeviceSelectorFromPairingState(true),
+            ),
+            (
+                true,
+                BluetoothLEDevice::GetDeviceSelectorFromPairingState(true),
+            ),
+        ] {
+            if let Err(e) = query.and_then(|selector| state.collect(&selector, is_le)) {
+                eprintln!("Bluetooth enumeration: {:?}", e.code());
+            }
+        }
+        state
     }
-    Ok(())
+
+    fn collect(&mut self, selector: &HSTRING, is_le: bool) -> Result<()> {
+        let keys: IIterable<HSTRING> = vec![
+            AEP_ID.into(),
+            CONNECTED.into(),
+            super::CONTAINER.into(),
+            super::BATTERY.into(),
+            super::PNP_LEVEL.into(),
+        ]
+        .into();
+        let devices = wait(
+            DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(
+                selector,
+                &keys,
+                DeviceInformationKind::AssociationEndpoint,
+            )?,
+        )?;
+        for info in devices {
+            let Ok(properties) = info.Properties() else {
+                continue;
+            };
+            let property = |key: &str| {
+                properties
+                    .Lookup(&HSTRING::from(key))?
+                    .cast::<IPropertyValue>()
+            };
+            let id = property(AEP_ID)
+                .and_then(|v| v.GetGuid())
+                .ok()
+                .map(|g| g.to_u128())
+                .filter(|v| *v != 0);
+            let connected = property(CONNECTED)
+                .and_then(|v| v.GetBoolean())
+                .unwrap_or(false);
+            if let Some(id) = id {
+                self.paired.insert(id);
+                if connected {
+                    self.active.insert(id);
+                }
+            }
+            if connected && is_le {
+                self.le.push((info, id));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn allows(&self, id: Option<u128>, bluetooth: bool) -> bool {
+        match id {
+            Some(id) if bluetooth || self.paired.contains(&id) => self.active.contains(&id),
+            _ => !bluetooth,
+        }
+    }
+
+    pub fn scan(&self, inventory: &mut Inventory) {
+        for (info, container) in &self.le {
+            let container = *container;
+            let Ok(id) = info.Id() else { continue };
+            let (_, level) = metadata(info).unwrap_or((None, Ok(Battery::Unavailable)));
+            if inventory.has_reading(container) {
+                continue;
+            }
+            let (source, reading) = if let Ok(Battery::Percent(n)) = level {
+                ("Windows", Ok(Battery::Percent(n)))
+            } else {
+                (
+                    "Bluetooth GATT",
+                    read(&id).map_err(|e| format!("{:?}", e.code())),
+                )
+            };
+            inventory.add(Collection::endpoint(
+                info.Name().unwrap_or_default().to_string(),
+                container,
+                source,
+                reading,
+            ));
+        }
+    }
+}
+
+#[test]
+fn pairing_is_not_a_connection() {
+    let mut links = Connections::default();
+    links.paired.extend([10, 11]);
+    links.active.insert(11);
+    assert!(!links.allows(Some(10), false));
+    assert!(!links.allows(Some(10), true));
+    assert!(links.allows(Some(11), true));
+    assert!(!links.allows(None, true));
+    assert!(links.allows(Some(12), false));
 }

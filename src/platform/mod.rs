@@ -78,6 +78,7 @@ fn metadata(info: &DeviceInformation) -> Result<(Option<u128>, Result<Battery>)>
 }
 
 fn windows_levels(
+    links: &bluetooth::Connections,
     inventory: &mut Inventory,
     kind: DeviceInformationKind,
     filter: &str,
@@ -102,7 +103,8 @@ fn windows_levels(
                 })
                 .or(container);
         }
-        if inventory.has_reading(container) {
+        let bt = info.Id().is_ok_and(|s| s.to_string().starts_with("BTH"));
+        if !links.allows(container, bt) || inventory.has_reading(container) {
             continue;
         }
         inventory.add(Collection::endpoint(
@@ -120,6 +122,7 @@ pub fn scan() -> std::result::Result<Inventory, Box<dyn std::error::Error>> {
     xinput::scan(&mut inventory);
     // SAFETY: this CLI owns the calling thread and balances successful initialization below.
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
+    let links = bluetooth::Connections::discover();
     for (kind, filter) in [
         (
             DeviceInformationKind::DeviceContainer,
@@ -130,14 +133,12 @@ pub fn scan() -> std::result::Result<Inventory, Box<dyn std::error::Error>> {
             "System.Devices.Present:=System.StructuredQueryType.Boolean#True",
         ),
     ] {
-        if let Err(e) = windows_levels(&mut inventory, kind, filter) {
+        if let Err(e) = windows_levels(&links, &mut inventory, kind, filter) {
             eprintln!("Windows enumeration {kind:?}: {:?}", e.code());
         }
     }
-    if let Err(e) = bluetooth::scan(&mut inventory) {
-        eprintln!("Bluetooth enumeration: {:?}", e.code());
-    }
-    if let Err(e) = hid_scan(&mut inventory) {
+    links.scan(&mut inventory);
+    if let Err(e) = hid_scan(&links, &mut inventory) {
         eprintln!("HID enumeration: {e}");
     }
     // SAFETY: all WinRT objects were dropped on this thread before teardown.
@@ -145,7 +146,7 @@ pub fn scan() -> std::result::Result<Inventory, Box<dyn std::error::Error>> {
     Ok(inventory)
 }
 
-fn hid_scan(inventory: &mut Inventory) -> hidapi::HidResult<()> {
+fn hid_scan(links: &bluetooth::Connections, inventory: &mut Inventory) -> hidapi::HidResult<()> {
     let api = HidApi::new()?;
     let mut pending = Vec::new();
     for device in api
@@ -156,6 +157,9 @@ fn hid_scan(inventory: &mut Inventory) -> hidapi::HidResult<()> {
             Ok((id, result)) => (id, result.map_err(|e| format!("{:?}", e.code()))),
             Err(error) => (None, Err(format!("metadata {:?}", error.code()))),
         };
+        if !links.allows(container, matches!(device.bus_type(), BusType::Bluetooth)) {
+            continue;
+        }
         pending.push((device, container, battery));
     }
     // Read Windows metadata for all siblings before opening vendor interfaces.
