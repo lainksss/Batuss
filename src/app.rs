@@ -54,26 +54,43 @@ pub fn monitor(gui: Option<crate::ui::Bridge>) -> Result<(), Box<dyn std::error:
     unsafe { RoUninitialize() };
     result
 }
+fn retry_delay(attempt: u32) -> Duration {
+    Duration::from_secs(15 << attempt.min(2))
+}
+#[test]
+fn headset_retry_is_bounded() {
+    assert_eq!(
+        [0, 1, 2, 10].map(|n| retry_delay(n).as_secs()),
+        [15, 30, 60, 60]
+    );
+}
 fn session(gui: Option<crate::ui::Bridge>) -> Result<(), Box<dyn std::error::Error>> {
     let (tx, rx) = gui
         .as_ref()
         .map(|g| g.channel.take().unwrap())
         .unwrap_or_else(mpsc::channel);
     let _listeners = events::listen(tx.clone())?;
-    let (jobs, worker) = mpsc::channel::<(u64, bool)>();
+    let (jobs, worker) = mpsc::channel::<(u64, bool, bool)>();
     thread::spawn(move || {
         // SAFETY: all cached WinRT objects drop before apartment shutdown.
         if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_err() {
             return;
         }
         let mut targets = None;
-        for (id, rebuild) in worker {
+        let mut snapshot = Inventory::default();
+        for (id, rebuild, retry) in worker {
             let start = Instant::now();
             let result = (|| {
                 if rebuild || targets.is_none() {
                     targets = Some(Targets::discover(false)?);
                 }
-                targets.as_mut().unwrap().read(false)
+                let target = targets.as_mut().unwrap();
+                if retry {
+                    target.retry_headsets(&mut snapshot);
+                } else {
+                    snapshot = target.read(false)?;
+                }
+                Ok::<_, Box<dyn std::error::Error>>(snapshot.clone())
             })()
             .map_err(|e| e.to_string());
             if result.is_err() {
@@ -91,6 +108,9 @@ fn session(gui: Option<crate::ui::Bridge>) -> Result<(), Box<dyn std::error::Err
     let mut busy = false;
     let mut rebuild = true;
     let settle = Duration::from_millis(650);
+    let mut retry_at: Option<Instant> = None;
+    let mut retry = false;
+    let mut attempt = 0u32;
     let mut next = Instant::now() + settle;
     loop {
         let event = if busy && !state.sleeping && !rebuild {
@@ -105,11 +125,13 @@ fn session(gui: Option<crate::ui::Bridge>) -> Result<(), Box<dyn std::error::Err
         } else if busy || state.sleeping {
             rx.recv()?
         } else {
-            match rx.recv_timeout(next.saturating_duration_since(Instant::now())) {
+            let deadline = retry_at.map_or(next, |at| at.min(next));
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(e) => e,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(_) => {
-                    jobs.send((state.generation, rebuild))?;
+                    retry = Instant::now() < next && !rebuild;
+                    jobs.send((state.generation, rebuild, retry))?;
                     busy = true;
                     rebuild = false;
                     continue;
@@ -121,6 +143,13 @@ fn session(gui: Option<crate::ui::Bridge>) -> Result<(), Box<dyn std::error::Err
                 busy = false;
                 if !state.accepts(id) {
                     continue;
+                }
+                if result.as_ref().is_ok_and(crate::platform::needs_retry) {
+                    retry_at = Some(Instant::now() + retry_delay(attempt));
+                    attempt = attempt.saturating_add(1);
+                } else {
+                    retry_at = None;
+                    attempt = 0;
                 }
                 let failed = match result {
                     Ok(inv) => {
@@ -139,7 +168,9 @@ fn session(gui: Option<crate::ui::Bridge>) -> Result<(), Box<dyn std::error::Err
                         true
                     }
                 };
-                next = Instant::now() + state.interval(failed);
+                if !retry || failed {
+                    next = Instant::now() + state.interval(failed);
+                }
             }
             e => {
                 if let Some(g) = &gui {
@@ -153,6 +184,8 @@ fn session(gui: Option<crate::ui::Bridge>) -> Result<(), Box<dyn std::error::Err
                     Event::Resume => Some(false),
                     _ => None,
                 });
+                retry_at = None;
+                attempt = 0;
                 rebuild = true;
                 next = Instant::now() + settle;
             }

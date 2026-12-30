@@ -72,9 +72,7 @@ impl Ui {
     pub(super) unsafe fn tray_menu(&mut self, id: usize) {
         let m = CreatePopupMenu();
         let t = |k| self.l.t(k);
-        let index = id
-            .checked_sub(2)
-            .filter(|&i| self.c.devices.get(i).is_some_and(|d| d.pin));
+        let index = pinned_device(&self.c.devices, id);
         if let Some(i) = index {
             item(
                 m,
@@ -269,4 +267,24 @@ fn pin_numbers_independently() {
     assert!(a.pin && b.pin && a.mode == 1 && b.mode == 1);
     toggle_number(&mut a);
     assert!(!a.pin && b.pin);
+}
+fn pinned_device(devices: &[Device], id: usize) -> Option<usize> {
+    id.checked_sub(2)
+        .filter(|&i| devices.get(i).is_some_and(|d| d.pin))
+}
+
+#[test]
+fn tray_menu_targets_only_the_selected_device() {
+    let mut devices = [Device::default(), Device::default()];
+    for d in &mut devices {
+        d.pin = true;
+        d.mode = 4;
+    }
+    assert_eq!(pinned_device(&devices, 1), None);
+    let index = pinned_device(&devices, 3).unwrap();
+    devices[index].pin = false;
+    assert!(devices[0].pin);
+    assert!(!devices[1].hidden);
+    assert_eq!(pinned_device(&devices, 3), None);
+    assert_eq!(pinned_device(&devices, 2), Some(0));
 }

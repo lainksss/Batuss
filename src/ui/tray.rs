@@ -125,33 +125,11 @@ unsafe fn render(d: &Device, dark: bool) -> Option<image::RgbaImage> {
     let a = 0xffffff;
     panel::fill(dc, r, 0);
     match (d.mode, d.reading) {
-        (4, Some(Battery::Percent(n))) => {
-            if d.icon == 0 {
-                panel::label(
-                    dc,
-                    rect(0, 0, 32, 14),
-                    d.glyph(),
-                    14,
-                    0xffffff,
-                    true,
-                    DT_CENTER,
-                );
-            }
-            panel::label(
-                dc,
-                rect(0, 13, 32, 32),
-                &n.to_string(),
-                if n == 100 { -16 } else { -18 },
-                if n <= 25 { a } else { 0xffffff },
-                false,
-                DT_CENTER,
-            );
-        }
-        (1, Some(Battery::Percent(n))) => panel::label(
+        (1 | 4, Some(Battery::Percent(n))) => panel::label(
             dc,
             r,
             &n.to_string(),
-            if n == 100 { 17 } else { 23 },
+            if n == 100 { -16 } else { -23 },
             a,
             false,
             DT_CENTER,
@@ -166,8 +144,8 @@ unsafe fn render(d: &Device, dark: bool) -> Option<image::RgbaImage> {
             dc,
             r,
             d.glyph(),
-            23,
-            if d.mode == 0 { 0xffffff } else { a },
+            if d.mode == 0 { 30 } else { 23 },
+            a,
             true,
             DT_CENTER,
         ),
@@ -180,7 +158,6 @@ unsafe fn render(d: &Device, dark: bool) -> Option<image::RgbaImage> {
         let coverage = ((u16::from(b) + u16::from(g) + u16::from(r)) / 3) as u8;
         let tint = match (d.mode, d.reading) {
             (0, _) => default,
-            (4, _) if i < 14 * 32 => default,
             (3, _) | (_, Some(Battery::Percent(0..=25))) => panel::accent(d.reading, dark),
             _ => default,
         };
@@ -190,22 +167,40 @@ unsafe fn render(d: &Device, dark: bool) -> Option<image::RgbaImage> {
     SelectObject(dc, prev);
     DeleteObject(bmp);
     DeleteDC(dc);
-    if d.mode == 4 && d.icon != 0 && matches!(d.reading, Some(Battery::Percent(_))) {
-        let img = load(&path(d.icon)).ok().map(|img| {
-            img.resize_exact(14, 14, image::imageops::FilterType::Lanczos3)
-                .to_rgba8()
-        });
-        if let Some(img) = img {
-            image::imageops::overlay(&mut pixels, &img, 9, 0);
-        } else {
-            return render(
-                &Device {
-                    icon: 0,
-                    ..d.clone()
-                },
-                dark,
-            );
+    if d.mode == 4 && matches!(d.reading, Some(Battery::Percent(_))) {
+        let mut backdrop =
+            if let Some(img) = (d.icon != 0).then(|| load(&path(d.icon)).ok()).flatten() {
+                img.resize_exact(32, 32, image::imageops::FilterType::Lanczos3)
+                    .to_rgba8()
+            } else {
+                render(
+                    &Device {
+                        mode: 0,
+                        ..d.clone()
+                    },
+                    dark,
+                )?
+            };
+        for p in backdrop.pixels_mut() {
+            p[3] = (u16::from(p[3]) * 3 / 4) as u8;
         }
+        // Dilate the digit mask by one pixel to keep the number legible over artwork.
+        let mut outline = image::RgbaImage::new(32, 32);
+        let edge = if dark { 0 } else { 255 };
+        for (x, y, p) in pixels.enumerate_pixels() {
+            if p[3] == 0 {
+                continue;
+            }
+            for yy in y.saturating_sub(1)..=(y + 1).min(31) {
+                for xx in x.saturating_sub(1)..=(x + 1).min(31) {
+                    let alpha = outline[(xx, yy)][3].max(p[3]);
+                    outline[(xx, yy)] = image::Rgba([edge, edge, edge, alpha]);
+                }
+            }
+        }
+        image::imageops::overlay(&mut backdrop, &outline, 0, 0);
+        image::imageops::overlay(&mut backdrop, &pixels, 0, 0);
+        return Some(backdrop);
     }
     Some(pixels)
 }
@@ -315,5 +310,39 @@ fn tray_modes_have_transparent_corners_and_visible_content() {
                 }
             }
         }
+    }
+}
+#[test]
+fn combined_mode_retains_symbol_behind_digits() {
+    for n in [0, 9, 91, 100] {
+        let d = Device {
+            mode: 4,
+            kind: 3,
+            reading: Some(Battery::Percent(n)),
+            ..Default::default()
+        };
+        let combined = unsafe { render(&d, true) }.unwrap();
+        let digits = unsafe {
+            render(
+                &Device {
+                    mode: 1,
+                    ..d.clone()
+                },
+                true,
+            )
+        }
+        .unwrap();
+        assert!(
+            combined
+                .pixels()
+                .zip(digits.pixels())
+                .any(|(a, b)| a[3] > 100 && b[3] == 0)
+        );
+        assert!(
+            combined
+                .pixels()
+                .zip(digits.pixels())
+                .any(|(a, b)| a[3] == 255 && b[3] == 255 && a == b)
+        );
     }
 }

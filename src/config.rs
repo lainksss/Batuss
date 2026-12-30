@@ -64,6 +64,7 @@ pub struct Config {
     pub language: usize,
     pub theme: usize,
     pub hide_main: bool,
+    pub window_position: Option<[i32; 2]>,
     pub devices: Vec<Device>,
     #[serde(skip)]
     pub locked: bool,
@@ -170,4 +171,12 @@ fn readings_are_ephemeral() {
     assert!(!serde_json::to_string(&c).unwrap().contains("reading"));
     c.update(Default::default());
     assert!(c.devices[0].reading.is_none());
+}
+#[test]
+fn window_position_supports_existing_configs_and_left_monitors() {
+    let mut config: Config = serde_json::from_str(r#"{"version":1}"#).unwrap();
+    assert_eq!(config.window_position, None);
+    config.window_position = Some([-1350, 120]);
+    let restored: Config = serde_json::from_slice(&serde_json::to_vec(&config).unwrap()).unwrap();
+    assert_eq!(restored.window_position, config.window_position);
 }

@@ -43,7 +43,7 @@ pub(super) unsafe fn label(
         0,
         0,
         0,
-        if !symbol && size < 0 { 600 } else { 400 },
+        if !symbol && size < 0 { 700 } else { 400 },
         0,
         0,
         0,
@@ -77,7 +77,7 @@ pub(super) fn accent(b: Option<Battery>, dark: bool) -> u32 {
 }
 impl Ui {
     pub(super) unsafe fn paint(&mut self) {
-        if IsWindowVisible(self.h) == 0 {
+        if IsWindowVisible(self.h) == 0 || IsIconic(self.h) != 0 {
             return;
         }
         let v = self.visible();
@@ -277,7 +277,7 @@ impl Ui {
         }
         match k {
             27 => {
-                ShowWindow(self.h, SW_HIDE);
+                self.hide();
             }
             9 => self.focus = (self.focus + 1) % (self.rows + 3),
             38 if self.focus == 0 => self.scroll(-1),
@@ -299,7 +299,7 @@ impl Ui {
                 1 if self.settings => self.general(),
                 1 => self.open(true),
                 2 => {
-                    ShowWindow(self.h, SW_HIDE);
+                    self.hide();
                 }
 
                 _ => {}

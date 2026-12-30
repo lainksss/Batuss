@@ -77,8 +77,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             0
         }
         WM_ERASEBKGND => 1,
-        WM_ACTIVATE if w & 65535 == 0 => {
-            ShowWindow(h, SW_HIDE);
+        WM_SIZE if w == SIZE_RESTORED as usize => {
+            PostMessageW(h, DRAW, 0, 0);
             0
         }
         WM_CLOSE => {
@@ -125,30 +125,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             std::sync::atomic::Ordering::Relaxed,
         );
-        let inst = GetModuleHandleW(null());
-        let wc = WNDCLASSW {
-            lpfnWndProc: Some(proc),
-            hInstance: inst,
-            hIcon: tray::brand(),
-            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            lpszClassName: class.as_ptr(),
-            ..Default::default()
-        };
-        RegisterClassW(&wc);
-        let h = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
-            class.as_ptr(),
-            wide("Batuss DEV").as_ptr(),
-            WS_POPUP | WS_BORDER | WS_CLIPCHILDREN,
-            0,
-            0,
-            390,
-            300,
-            null_mut(),
-            null_mut(),
-            inst,
-            null(),
-        );
+        let h = create_panel(&class);
         if h.is_null() {
             return Err(std::io::Error::last_os_error().into());
         }
@@ -195,8 +172,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             match msg.message {
                 ICON if msg.lParam as u32 == WM_LBUTTONUP => {
-                    if IsWindowVisible(h) != 0 {
-                        ShowWindow(h, SW_HIDE);
+                    if IsIconic(h) != 0 {
+                        ShowWindow(h, SW_RESTORE);
+                        SetForegroundWindow(h);
+                    } else if IsWindowVisible(h) != 0 {
+                        u.hide();
                     } else {
                         u.open(false)
                     }
@@ -215,7 +195,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     u.sync();
-                    if IsWindowVisible(h) != 0 {
+                    if IsWindowVisible(h) != 0 && IsIconic(h) == 0 {
                         u.layout();
                     }
                     u.paint();
@@ -225,7 +205,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         u.icons.clear();
                     }
                     u.sync();
-                    if IsWindowVisible(h) != 0 {
+                    if IsWindowVisible(h) != 0 && IsIconic(h) == 0 {
                         u.layout();
                     }
                     u.paint();
@@ -255,6 +235,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             y: r.top,
                         });
                         u.layout();
+                        u.remember_position();
                         u.paint();
                     }
                 }
@@ -284,7 +265,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             u.finish(i == u.rows);
                             if i == u.rows + 2 {
-                                ShowWindow(h, SW_HIDE);
+                                u.hide();
                             }
                         }
                     }
@@ -299,6 +280,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        u.remember_position();
         u.remove_icons();
         DestroyWindow(h);
     }
@@ -330,9 +312,30 @@ impl Ui {
             self.alert("save")
         }
     }
+    unsafe fn remember_position(&mut self) {
+        if IsWindowVisible(self.h) == 0 || IsIconic(self.h) != 0 {
+            return;
+        }
+        let mut r = RECT::default();
+        if GetWindowRect(self.h, &mut r) == 0 {
+            return;
+        }
+        let position = Some([r.left, r.top]);
+        if self.c.window_position != position {
+            self.c.window_position = position;
+            self.save();
+        }
+    }
+    unsafe fn hide(&mut self) {
+        self.remember_position();
+        ShowWindow(self.h, SW_HIDE);
+    }
     unsafe fn open(&mut self, settings: bool) {
         if !self.edit.is_null() {
             self.finish(false);
+        }
+        if IsIconic(self.h) != 0 {
+            ShowWindow(self.h, SW_RESTORE);
         }
         self.settings = settings;
         self.offset = 0;
@@ -340,7 +343,7 @@ impl Ui {
         let mut p = POINT::default();
         GetCursorPos(&mut p);
         if IsWindowVisible(self.h) == 0 {
-            self.moved = None;
+            self.moved = self.c.window_position.map(|[x, y]| POINT { x, y });
         }
         if self.moved.is_none() {
             self.anchor = p;
@@ -386,17 +389,79 @@ impl Ui {
         let ht = self.px(56 + 42 * self.rows as i32);
         let x = self
             .moved
-            .map_or(p.x - w / 2, |pt| pt.x)
+            .map_or_else(|| p.x - w / 2, |pt| pt.x)
             .min(r.right - w - 6)
             .max(r.left);
         let yy = self
             .moved
-            .map_or(p.y - ht - 12, |pt| pt.y)
+            .map_or_else(|| p.y - ht - 12, |pt| pt.y)
             .min(r.bottom - ht - 6)
             .max(r.top);
-        SetWindowPos(self.h, HWND_TOPMOST, x, yy, w, ht, SWP_NOACTIVATE);
+        SetWindowPos(
+            self.h,
+            null_mut(),
+            x,
+            yy,
+            w,
+            ht,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        );
     }
     fn px(&self, n: i32) -> i32 {
         (n as f32 * self.scale).round() as i32
+    }
+}
+unsafe fn create_panel(class: &[u16]) -> HWND {
+    let inst = GetModuleHandleW(null());
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(proc),
+        hInstance: inst,
+        hIcon: tray::brand(),
+        hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+        lpszClassName: class.as_ptr(),
+        ..Default::default()
+    };
+    RegisterClassW(&wc);
+    CreateWindowExW(
+        WS_EX_APPWINDOW,
+        class.as_ptr(),
+        wide("Batuss DEV").as_ptr(),
+        WS_POPUP | WS_BORDER | WS_CLIPCHILDREN | WS_MINIMIZEBOX,
+        0,
+        0,
+        390,
+        300,
+        null_mut(),
+        null_mut(),
+        inst,
+        null(),
+    )
+}
+
+#[test]
+#[ignore = "Requires an interactive Windows desktop"]
+fn panel_survives_deactivation() {
+    // SAFETY: the test owns this window and its class on the test thread.
+    unsafe {
+        let class = wide("Batuss-Dev.PanelTest");
+        let h = create_panel(&class);
+        assert!(!h.is_null());
+        let styles = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+        assert_ne!(styles & WS_EX_APPWINDOW, 0);
+        assert_eq!(styles & (WS_EX_TOPMOST | WS_EX_TOOLWINDOW), 0);
+        SetWindowPos(
+            h,
+            null_mut(),
+            -32000,
+            -32000,
+            350,
+            140,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+        );
+        SendMessageW(h, WM_ACTIVATE, WA_INACTIVE as usize, 0);
+        let visible = IsWindowVisible(h);
+        DestroyWindow(h);
+        UnregisterClassW(class.as_ptr(), GetModuleHandleW(null()));
+        assert_ne!(visible, 0);
     }
 }

@@ -184,7 +184,17 @@ fn retry_isolated_by_interface() {
     r.record("a".into(), &Ok(Battery::Percent(0)));
     assert!(r.0.is_empty());
 }
+fn waiting(c: &Collection) -> bool {
+    c.source == "Razer HID"
+        && c.container.is_some()
+        && (c.vid, c.pid) == (0x1532, 0x0565)
+        && !matches!(c.battery, Ok(Battery::Percent(_)))
+}
+pub fn needs_retry(inv: &Inventory) -> bool {
+    inv.groups.iter().any(|g| waiting(crate::best(g)))
+}
 pub struct Targets {
+    headset_paths: std::collections::HashMap<Option<u128>, std::ffi::CString>,
     retries: Retries,
     windows: Inventory,
     links: bluetooth::Connections,
@@ -211,11 +221,33 @@ impl Targets {
         }
         Ok(Self {
             windows: inventory,
+            headset_paths: Default::default(),
             links,
             api: HidApi::new()?,
             paths: None,
             retries: Retries::default(),
         })
+    }
+    // Retry only receivers that failed in this connection generation.
+    pub fn retry_headsets(&self, inventory: &mut Inventory) {
+        for group in &mut inventory.groups {
+            if !waiting(crate::best(group)) {
+                continue;
+            }
+            for c in group.iter_mut().filter(|c| waiting(c)) {
+                if crate::config::paused(c.container) {
+                    continue;
+                }
+                let Some(path) = self.headset_paths.get(&c.container) else {
+                    continue;
+                };
+                if let Some(device) = self.api.device_list().find(|d| d.path() == path.as_c_str())
+                    && let Some((_, level)) = crate::devices::check(&self.api, device)
+                {
+                    c.battery = level;
+                }
+            }
+        }
     }
     pub fn read(&mut self, dump: bool) -> ScanResult<Inventory> {
         let mut inventory = self.windows.clone();
@@ -292,7 +324,11 @@ impl Targets {
             } else {
                 crate::devices::check(api, device).unwrap_or(("Windows", battery))
             };
-            if source != "Windows" {
+            if source == "Razer HID" && device.product_id() == 0x0565 {
+                self.headset_paths
+                    .insert(container, device.path().to_owned());
+                paths.insert(device.path().to_owned());
+            } else if source != "Windows" {
                 self.retries
                     .record(device.path().to_string_lossy().into_owned(), &battery);
                 paths.insert(device.path().to_owned());
@@ -355,4 +391,23 @@ fn inventory_keeps_only_usb_parents() {
     );
     assert_eq!(usb_parent(r"USB\VID_03F0&PID_0094&MI_01\example"), None);
     assert_eq!(usb_parent(r"HID\VID_03F0&PID_0094\example"), None);
+}
+#[test]
+fn retry_stops_when_headset_returns() {
+    let mut inv = Inventory::default();
+    let mut c = Collection::endpoint(
+        "Receiver".into(),
+        Some(25),
+        "Razer HID",
+        Err("Timeout".into()),
+    );
+    c.vid = 0x1532;
+    c.pid = 0x0565;
+    inv.add(c);
+    assert!(needs_retry(&inv));
+    inv.groups[0][0].battery = Ok(Battery::Percent(0));
+    assert!(!needs_retry(&inv));
+    inv.groups[0][0].battery = Ok(Battery::Unavailable);
+    inv.groups[0][0].pid = 0x0094;
+    assert!(!needs_retry(&inv));
 }
