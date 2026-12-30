@@ -154,7 +154,7 @@ fn session(gui: Option<crate::ui::Bridge>) -> Result<(), Box<dyn std::error::Err
                 let failed = match result {
                     Ok(inv) => {
                         if let Some(g) = &gui {
-                            g.push(Some(inv));
+                            g.push(crate::ui::Update::Read(inv, retry));
                         } else {
                             crate::display(&inv, false, false, start);
                         }
@@ -162,7 +162,7 @@ fn session(gui: Option<crate::ui::Bridge>) -> Result<(), Box<dyn std::error::Err
                     }
                     Err(e) => {
                         if let Some(g) = &gui {
-                            g.push(Some(Inventory::default()));
+                            g.push(crate::ui::Update::Read(Inventory::default(), false));
                         }
                         eprintln!("Readings unavailable: {e}");
                         true
@@ -174,7 +174,10 @@ fn session(gui: Option<crate::ui::Bridge>) -> Result<(), Box<dyn std::error::Err
             }
             e => {
                 if let Some(g) = &gui {
-                    g.push(None);
+                    g.push(crate::ui::Update::Invalidate(matches!(
+                        e,
+                        Event::Sleep | Event::Resume
+                    )));
                 }
                 if !rebuild {
                     println!("Readings invalidated. Waiting for fresh data.");

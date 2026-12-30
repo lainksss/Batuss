@@ -114,6 +114,14 @@ a Windows container ID have session-only preferences. Imported PNG/ICO files
 are limited to 4 MiB and 2048 × 2048 pixels and stored as 64 × 64 PNGs.
 The [original logo](assets/Batuss.png) is embedded as [multi-size ICO resources](assets/Batuss.rc). The tray selects a contrasting variant for the Windows taskbar theme.
 
+### Battery notifications (DEV)
+
+In tray mode, open **Settings → … → Notifications** and enable notifications.
+The default thresholds are 20% and 5%. Alerts, sound and reminders start off.
+Select a device row and open **Notifications** to override the defaults.
+Use **Notifications → Alert sound** to preview and adjust the volume.
+See [Battery alerts](docs/alerts.md) for native levels, reset rules and limitations.
+
 ### Continuous monitoring (DEV)
 
 Run `Batuss-Dev.exe --watch` and press Ctrl+C to stop. The console logs

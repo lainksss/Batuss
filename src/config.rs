@@ -12,12 +12,22 @@ pub struct Device {
     pub hidden: bool,
     pub pin: bool,
     pub icon: u64,
+    pub alerts: Option<crate::alerts::Rules>,
+    pub alert_state: crate::alerts::State,
+    #[serde(skip)]
+    pub source: String,
     #[serde(skip)]
     pub reading: Option<Battery>,
     #[serde(skip)]
     pub temporary: bool,
 }
 impl Device {
+    fn pause_reads(&self, notifications: bool, defaults: crate::alerts::Rules) -> bool {
+        self.hidden
+            && !self.pin
+            && !self.temporary
+            && !(notifications && self.alerts.unwrap_or(defaults).active())
+    }
     pub fn name(&self) -> &str {
         if self.alias.is_empty() {
             &self.product
@@ -61,6 +71,8 @@ impl Device {
 #[serde(default)]
 pub struct Config {
     pub version: u32,
+    pub notifications: bool,
+    pub defaults: crate::alerts::Rules,
     pub language: usize,
     pub theme: usize,
     pub hide_main: bool,
@@ -87,7 +99,7 @@ impl Config {
         let ids: Vec<_> = self
             .devices
             .iter()
-            .filter(|d| d.hidden && !d.pin && !d.temporary)
+            .filter(|d| d.pause_reads(self.notifications, self.defaults))
             .filter_map(|d| u128::from_str_radix(&d.id, 16).ok())
             .collect();
         let mut old = HIDDEN.lock().unwrap();
@@ -104,9 +116,14 @@ impl Config {
             Ok(bytes) => match serde_json::from_slice::<Self>(&bytes) {
                 Ok(v)
                     if v.version == 1
+                        && v.defaults.valid()
                         && v.theme < 3
                         && v.language < 3
-                        && v.devices.iter().all(|d| d.kind <= 5 && d.mode <= 4) =>
+                        && v.devices.iter().all(|d| {
+                            d.kind <= 5
+                                && d.mode <= 4
+                                && d.alerts.is_none_or(crate::alerts::Rules::valid)
+                        }) =>
                 {
                     return v;
                 }
@@ -149,10 +166,12 @@ impl Config {
             let level = Some(c.battery.clone().unwrap_or(Battery::Unavailable));
             if let Some(d) = self.devices.iter_mut().find(|d| d.id == id) {
                 d.reading = level;
+                d.source = c.source.into();
             } else {
                 self.devices.push(Device {
                     id,
                     product: c.product.clone(),
+                    source: c.source.into(),
                     reading: level,
                     temporary: c.container.is_none(),
                     ..Default::default()
@@ -179,4 +198,22 @@ fn window_position_supports_existing_configs_and_left_monitors() {
     config.window_position = Some([-1350, 120]);
     let restored: Config = serde_json::from_slice(&serde_json::to_vec(&config).unwrap()).unwrap();
     assert_eq!(restored.window_position, config.window_position);
+}
+#[test]
+fn old_configs_opt_out_and_hidden_devices_follow_alerts() {
+    let c: Config = serde_json::from_str(r#"{"version":1}"#).unwrap();
+    assert!(!c.notifications);
+    let mut d = Device {
+        hidden: true,
+        ..Device::default()
+    };
+    assert!(d.pause_reads(c.notifications, c.defaults));
+    assert!(!d.pause_reads(true, c.defaults));
+    d.alerts = Some(crate::alerts::Rules {
+        enabled: false,
+        ..c.defaults
+    });
+    assert!(d.pause_reads(true, c.defaults));
+    d.pin = true;
+    assert!(!d.pause_reads(true, c.defaults));
 }

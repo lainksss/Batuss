@@ -50,9 +50,14 @@ impl Ui {
             20,
             self.c.theme,
         );
+        self.notification_menu(m, None);
         item(m, 30, t("main"), !self.c.hide_main);
         item(m, 31, t("quit"), false);
         match popup(m, self.h) {
+            cmd @ 90..=520 => {
+                self.apply_rule(None, cmd);
+                return;
+            }
             31 => {
                 SendMessageW(self.h, WM_CLOSE, 0, 0);
                 return;
@@ -140,6 +145,7 @@ impl Ui {
             20,
             d.mode,
         );
+        self.notification_menu(m, Some(i));
         item(m, 4, t("import"), false);
         item(m, 5, t("up"), false);
         item(m, 6, t("down"), false);
@@ -147,6 +153,10 @@ impl Ui {
         let count = self.c.devices.len();
         let d = &mut self.c.devices[i];
         match popup(m, self.h) {
+            cmd @ 90..=520 => {
+                self.apply_rule(Some(i), cmd);
+                return;
+            }
             8 => toggle_number(d),
             1 => d.hidden = !d.hidden,
             2 => d.pin = !d.pin,
@@ -287,4 +297,191 @@ fn tray_menu_targets_only_the_selected_device() {
     assert!(!devices[1].hidden);
     assert_eq!(pinned_device(&devices, 3), None);
     assert_eq!(pinned_device(&devices, 2), Some(0));
+}
+use crate::alerts::Rules;
+unsafe fn submenu(parent: HMENU, caption: &str) -> HMENU {
+    let sub = CreatePopupMenu();
+    AppendMenuW(parent, MF_POPUP, sub as usize, wide(caption).as_ptr());
+    sub
+}
+unsafe fn disabled(m: HMENU, label: &str) {
+    AppendMenuW(m, MF_GRAYED, 0, wide(label).as_ptr());
+}
+fn adjust(mut rules: Rules, command: usize) -> Option<Rules> {
+    match command {
+        92 => rules.enabled = !rules.enabled,
+
+        94 => rules.low = None,
+        95 => rules.critical = None,
+        96 | 97 => {
+            // Native levels only use the enabled flags. Keep the saved pair valid
+            // even if the global percentage settings used extreme thresholds.
+            let low = rules.low.is_some() ^ (command == 96);
+            let critical = rules.critical.is_some() ^ (command == 97);
+            rules.low = low.then_some(20);
+            rules.critical = critical.then_some(5);
+        }
+        100..=200 => rules.low = Some((command - 100) as u8),
+        300..=400 => rules.critical = Some((command - 300) as u8),
+        500..=503 => rules.reminders = (command - 500) as u8,
+        510..=513 => rules.minutes = [15, 30, 60, 120][command - 510],
+        _ => return None,
+    }
+    rules.valid().then_some(rules)
+}
+impl Ui {
+    unsafe fn notification_menu(&self, parent: HMENU, index: Option<usize>) {
+        let t = |k| self.l.t(k);
+        let menu = submenu(parent, t("notifications"));
+        let device = index.map(|i| &self.c.devices[i]);
+        let rules = device.and_then(|d| d.alerts).unwrap_or(self.c.defaults);
+        if let Some(d) = device {
+            if !self.c.notifications {
+                disabled(menu, t("master_off"));
+            }
+            item(menu, 91, t("inherit"), d.alerts.is_none());
+            item(menu, 92, t("device_alert"), rules.enabled);
+        } else {
+            item(menu, 90, t("master"), self.c.notifications);
+        }
+        AppendMenuW(menu, MF_SEPARATOR, 0, null());
+        match device.map(|d| d.reading) {
+            None | Some(Some(Battery::Percent(_))) => {
+                for (key, value, base, disable) in [
+                    ("battery_low", rules.low, 100, 94),
+                    ("battery_critical", rules.critical, 300, 95),
+                ] {
+                    let label = value.map_or_else(
+                        || t("off").to_owned(),
+                        |v| self.l.level(Some(Battery::Percent(v))),
+                    );
+                    let threshold = submenu(menu, &format!("{} · {label}", t(key)));
+                    item(threshold, disable, t("off"), value.is_none());
+                    for start in (0..100).step_by(10) {
+                        let end = if start == 90 { 100 } else { start + 9 };
+                        let options = (start..=end)
+                            .filter(|n| adjust(rules, base + n).is_some())
+                            .collect::<Vec<_>>();
+                        if options.is_empty() {
+                            continue;
+                        }
+                        let range = submenu(
+                            threshold,
+                            &format!("{}–{}", options[0], options[options.len() - 1]),
+                        );
+                        for n in options {
+                            item(
+                                range,
+                                base + n,
+                                &self.l.level(Some(Battery::Percent(n as u8))),
+                                value == Some(n as u8),
+                            );
+                        }
+                    }
+                }
+            }
+            Some(Some(Battery::Level(_))) => {
+                item(menu, 96, t("Low"), rules.low.is_some());
+                item(
+                    menu,
+                    97,
+                    if device.is_some_and(|d| d.source == "XInput") {
+                        t("Empty")
+                    } else {
+                        t("Critical")
+                    },
+                    rules.critical.is_some(),
+                );
+            }
+            Some(Some(Battery::Scale { maximum, .. })) if maximum > 0 => {
+                if maximum >= 2 {
+                    item(menu, 96, &format!("1/{maximum}"), rules.low.is_some());
+                }
+                item(menu, 97, &format!("0/{maximum}"), rules.critical.is_some());
+            }
+            _ => disabled(menu, t("no_level")),
+        }
+        let level = if rules.sound {
+            self.l.level(Some(Battery::Percent(rules.volume)))
+        } else {
+            t("off").into()
+        };
+        item(
+            menu,
+            93,
+            &format!("{} · {level}…", t("sound_settings")),
+            rules.sound,
+        );
+        group(
+            menu,
+            t("reminders"),
+            &[t("off"), "1", "2", "3"],
+            500,
+            rules.reminders as usize,
+        );
+        let intervals = submenu(menu, t("interval"));
+        for (i, n) in [15u16, 30, 60, 120].into_iter().enumerate() {
+            item(
+                intervals,
+                510 + i,
+                &t("pattern_min").replace("{n}", &n.to_string()),
+                rules.minutes == n,
+            );
+        }
+        disabled(menu, t("charge_unavailable"));
+    }
+    unsafe fn apply_rule(&mut self, index: Option<usize>, cmd: usize) {
+        if cmd == 93 {
+            self.sound_settings(index);
+            return;
+        }
+        if let Some(i) = index {
+            let d = &mut self.c.devices[i];
+            d.alerts = if cmd == 91 {
+                None
+            } else {
+                let Some(r) = adjust(d.alerts.unwrap_or(self.c.defaults), cmd) else {
+                    return;
+                };
+                Some(r)
+            };
+        } else {
+            if cmd == 90 {
+                self.c.notifications = !self.c.notifications;
+            } else if let Some(r) = adjust(self.c.defaults, cmd) {
+                self.c.defaults = r;
+            } else {
+                return;
+            }
+        }
+        for (i, d) in self.c.devices.iter_mut().enumerate() {
+            if index.is_some_and(|target| target != i)
+                || (index.is_none() && cmd != 90 && d.alerts.is_some())
+            {
+                continue;
+            }
+            if cmd == 90 {
+                d.alert_state.interrupt();
+            } else {
+                d.alert_state = Default::default();
+            }
+            if self.c.notifications && !self.loading {
+                // Establish the new baseline silently using the existing reading.
+                d.alert_state.observe(
+                    d.alerts.unwrap_or(self.c.defaults),
+                    d.reading,
+                    std::time::Instant::now(),
+                );
+            }
+        }
+        self.save();
+    }
+}
+#[test]
+fn threshold_menu_preserves_order() {
+    let r = Rules::default();
+    assert!(adjust(r, 105).is_none());
+    assert!(adjust(r, 320).is_none());
+    assert_eq!(adjust(r, 300).unwrap().critical, Some(0));
+    assert_eq!(adjust(r, 200).unwrap().low, Some(100));
 }

@@ -1,2 +1,17 @@
 101 ICON "assets/Batuss.ico"
 102 ICON "assets/BatussLight.ico"
+
+// Modal sound settings. Labels come from the active translation catalog.
+103 DIALOGEX 0, 0, 230, 102
+STYLE 0x80C808C0
+CAPTION "Batuss"
+FONT 9, "Segoe UI"
+BEGIN
+    CONTROL "", 110, "Button", 0x50010003, 10, 9, 208, 13
+    LTEXT "", 111, 10, 31, 160, 12
+    RTEXT "", 112, 175, 31, 44, 12
+    CONTROL "", 113, "msctls_trackbar32", 0x50010010, 7, 44, 216, 20
+    PUSHBUTTON "", 114, 10, 72, 65, 20
+    DEFPUSHBUTTON "", 1, 94, 72, 60, 20
+    PUSHBUTTON "", 2, 159, 72, 60, 20
+END

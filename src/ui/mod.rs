@@ -1,7 +1,13 @@
 //! All HWND and GDI resources stay on the message thread. Workers only post wakeups.
 #![allow(unsafe_op_in_unsafe_fn)]
+mod notifications;
 mod panel;
+pub enum Update {
+    Read(Inventory, bool),
+    Invalidate(bool),
+}
 mod settings;
+mod sound;
 mod tray;
 use crate::{
     app::Event,
@@ -31,10 +37,10 @@ static TASKBAR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new
 pub struct Bridge {
     pub channel: RefCell<Option<(Sender<Event>, Receiver<Event>)>>,
     hwnd: usize,
-    out: Sender<Option<Inventory>>,
+    out: Sender<Update>,
 }
 impl Bridge {
-    pub fn push(&self, i: Option<Inventory>) {
+    pub fn push(&self, i: Update) {
         if self.out.send(i).is_ok() {
             unsafe {
                 PostMessageW(self.hwnd as HWND, UPDATE, 0, 0);
@@ -59,12 +65,16 @@ struct Ui {
     rows: usize,
     icons: Vec<u32>,
     tx: Sender<Event>,
-    rx: Receiver<Option<Inventory>>,
+    rx: Receiver<Update>,
     edit: HWND,
     editing: usize,
 }
 unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
+        ICON if l as u32 == NIN_BALLOONSHOW => {
+            notifications::shown(w as u32);
+            0
+        }
         ICON | OPEN => {
             if InSendMessage() != 0 {
                 PostMessageW(h, m, w, l);
@@ -182,16 +192,27 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 ICON if msg.lParam as u32 == WM_RBUTTONUP => u.tray_menu(msg.wParam),
+                ICON if msg.lParam as u32 == NIN_BALLOONSHOW => {
+                    notifications::shown(msg.wParam as u32)
+                }
                 ICON => {}
                 OPEN => u.open(true),
 
                 UPDATE => {
                     while let Ok(data) = u.rx.try_recv() {
-                        u.loading = data.is_none();
-                        if let Some(inv) = data
-                            && u.c.update(inv)
-                        {
-                            u.save();
+                        match data {
+                            Update::Invalidate(power) => {
+                                u.loading = true;
+                                if power {
+                                    for d in &mut u.c.devices {
+                                        d.alert_state.interrupt();
+                                    }
+                                }
+                            }
+                            Update::Read(inv, retry) => {
+                                u.loading = false;
+                                u.apply_readings(inv, retry);
+                            }
                         }
                     }
                     u.sync();
