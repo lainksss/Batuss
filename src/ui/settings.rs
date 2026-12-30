@@ -1,6 +1,6 @@
 use super::*;
 use windows_sys::Win32::UI::Controls::Dialogs::*;
-unsafe fn item(m: HMENU, id: usize, name: &str, on: bool) {
+pub(super) unsafe fn item(m: HMENU, id: usize, name: &str, on: bool) {
     AppendMenuW(
         m,
         if on { MF_CHECKED } else { 0 },
@@ -8,7 +8,7 @@ unsafe fn item(m: HMENU, id: usize, name: &str, on: bool) {
         wide(&name.replace('&', "&&")).as_ptr(),
     );
 }
-unsafe fn popup(m: HMENU, h: HWND) -> usize {
+pub(super) unsafe fn popup(m: HMENU, h: HWND) -> usize {
     let mut p = POINT::default();
     GetCursorPos(&mut p);
     SetForegroundWindow(h);
@@ -51,11 +51,25 @@ impl Ui {
             self.c.theme,
         );
         self.notification_menu(m, None);
+        if !crate::DEV {
+            item(m, 32, t("startup"), crate::startup::enabled());
+        }
+        self.release_menu(m);
         item(m, 30, t("main"), !self.c.hide_main);
         item(m, 31, t("quit"), false);
         match popup(m, self.h) {
             cmd @ 90..=520 => {
                 self.apply_rule(None, cmd);
+                return;
+            }
+            32 if !crate::DEV => {
+                if !crate::startup::set(!crate::startup::enabled()) {
+                    self.alert("startup_error");
+                }
+                return;
+            }
+            id @ 33..=37 => {
+                self.release_command(id);
                 return;
             }
             31 => {
@@ -299,12 +313,12 @@ fn tray_menu_targets_only_the_selected_device() {
     assert_eq!(pinned_device(&devices, 2), Some(0));
 }
 use crate::alerts::Rules;
-unsafe fn submenu(parent: HMENU, caption: &str) -> HMENU {
+pub(super) unsafe fn submenu(parent: HMENU, caption: &str) -> HMENU {
     let sub = CreatePopupMenu();
     AppendMenuW(parent, MF_POPUP, sub as usize, wide(caption).as_ptr());
     sub
 }
-unsafe fn disabled(m: HMENU, label: &str) {
+pub(super) unsafe fn disabled(m: HMENU, label: &str) {
     AppendMenuW(m, MF_GRAYED, 0, wide(label).as_ptr());
 }
 fn adjust(mut rules: Rules, command: usize) -> Option<Rules> {

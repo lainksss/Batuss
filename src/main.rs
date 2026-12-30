@@ -1,3 +1,4 @@
+const DEV: bool = true;
 mod alerts;
 mod app;
 mod config;
@@ -5,30 +6,18 @@ mod devices;
 mod i18n;
 mod inventory;
 mod platform;
+mod startup;
 mod ui;
+mod updates;
 
 use batuss::Battery;
-use inventory::Collection;
+use inventory::best;
 use std::time::Instant;
-
-fn best(group: &[Collection]) -> &Collection {
-    group
-        .iter()
-        .max_by_key(|item| match item.battery {
-            Ok(Battery::Percent(_)) => 5,
-            Ok(Battery::Level(_) | Battery::Scale { .. } | Battery::NoBattery) => 4,
-            _ if matches!(item.source, "USB" | "Bluetooth") => 0,
-            _ if item.source != "Windows" => 3,
-            Err(_) | Ok(Battery::Invalid(_)) => 2,
-            _ => 1,
-        })
-        .expect("inventory groups are nonempty")
-}
-
+const NAME: &str = "Batuss DEV";
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (verbose, dump) = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
-        [arg] if arg == "--watch" => return app::run(),
-        [arg] if arg == "--tray" => return ui::run(),
+        [arg] if arg == "--watch" => return app::monitor(None),
+        [arg] if arg == "--tray" => return ui::run(false),
         [arg] if arg == "--quit" => return ui::quit(),
         [] => (false, false),
         [arg] if arg == "--list" => (false, false),

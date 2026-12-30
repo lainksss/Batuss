@@ -242,6 +242,28 @@ impl Ui {
                 muted,
             );
         }
+        if let Some(tag) = &self.releases.tag {
+            let y = 53 + 42 * self.rows as i32;
+            if self.focus == self.rows + 3 {
+                fill(dc, rect(5, y, 338, 34), hover);
+            }
+            text(
+                16,
+                y,
+                316,
+                34,
+                &format!(
+                    "{}   v{} → {}   …",
+                    t("update"),
+                    crate::updates::VERSION,
+                    tag
+                ),
+                14,
+                fg,
+                false,
+                0,
+            );
+        }
         BitBlt(target, 0, 0, area.right, area.bottom, dc, 0, 0, SRCCOPY);
         SelectObject(dc, prev);
         DeleteObject(bmp);
@@ -258,6 +280,9 @@ impl Ui {
         if (5..40).contains(&y) && (236..344).contains(&x) {
             return Some(self.rows + (x - 236) as usize / 36);
         }
+        if self.releases.tag.is_some() && y >= 53 + 42 * self.rows as i32 && self.edit.is_null() {
+            return Some(self.rows + 3);
+        }
         if y >= 49 && (5..344).contains(&x) && self.edit.is_null() {
             let i = (y - 49) as usize / 42;
             if i < self.rows && self.offset + i < self.visible().len() {
@@ -267,7 +292,7 @@ impl Ui {
         None
     }
     pub(super) unsafe fn key(&mut self, k: usize) {
-        let count = self.rows + 3;
+        let count = self.rows + 3 + usize::from(self.releases.tag.is_some());
         if self.focus >= count {
             self.focus = if matches!(k, 9 | 40 | 39) {
                 count - 1
@@ -279,13 +304,13 @@ impl Ui {
             27 => {
                 self.hide();
             }
-            9 => self.focus = (self.focus + 1) % (self.rows + 3),
+            9 => self.focus = (self.focus + 1) % count,
             38 if self.focus == 0 => self.scroll(-1),
             38 | 37 => self.focus = self.focus.saturating_sub(1),
             40 if self.focus + 1 == self.rows && self.offset + self.rows < self.visible().len() => {
                 self.scroll(1)
             }
-            40 | 39 => self.focus = (self.focus + 1) % (self.rows + 3),
+            40 | 39 => self.focus = (self.focus + 1) % count,
             13 | 32 if self.focus < self.rows => {
                 if let Some(&idx) = self.visible().get(self.offset + self.focus) {
                     self.menu(Some(idx));
@@ -298,6 +323,7 @@ impl Ui {
                 }
                 1 if self.settings => self.general(),
                 1 => self.open(true),
+                3 => self.release_actions(),
                 2 => {
                     self.hide();
                 }

@@ -12,7 +12,6 @@ use windows::core::RuntimeType;
 use windows::{
     Devices::Enumeration::DeviceInformation,
     Foundation::IPropertyValue,
-    Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
     core::{HSTRING, Interface, Result},
 };
 use windows_collections::IIterable;
@@ -138,7 +137,10 @@ fn windows_levels(
     Ok(())
 }
 
+#[cfg(feature = "dev")]
+#[allow(dead_code)] // One-shot scans are only exposed by the DEV entry point.
 pub fn scan(dump: bool) -> std::result::Result<Inventory, Box<dyn std::error::Error>> {
+    use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
     // SAFETY: this CLI owns the calling thread and balances successful initialization below.
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     let result = Targets::discover(dump).and_then(|mut t| t.read(dump));

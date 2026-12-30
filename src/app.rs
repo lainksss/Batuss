@@ -41,11 +41,8 @@ impl State {
         Duration::from_secs(300 << self.failures)
     }
 }
-pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-    monitor(None)
-}
 pub fn monitor(gui: Option<crate::ui::Bridge>) -> Result<(), Box<dyn std::error::Error>> {
-    if cfg!(feature = "simulator") {
+    if crate::DEV && cfg!(feature = "simulator") {
         return Err("Watch requires a hardware build".into());
     }
     // SAFETY: both threads own their WinRT apartment for the session.

@@ -33,7 +33,7 @@ A one-shot scan calls [platform::scan](../src/platform/mod.rs) directly. Continu
 
 A mouse may expose several HID collections. [Inventory::add](../src/inventory.rs) groups them by Windows container. Two units of the same model can share a VID/PID pair. Collections without a container stay separate.
 
-[best](../src/main.rs) prefers a valid percentage, followed by a qualitative level, native scale or confirmed absence of a battery. USB and Bluetooth inventory placeholders have the lowest priority. The panel filters out groups whose selected source is Windows and lacks a percentage.
+[best](../src/inventory.rs) prefers a valid percentage, followed by a qualitative level, native scale or confirmed absence of a battery. USB and Bluetooth inventory placeholders have the lowest priority. The panel filters out groups whose selected source is Windows and lacks a percentage.
 
 In the simulator, two interfaces on the same receiver report a missing value and 41%. Batuss presents one row at 41%. A separate device reporting 0% retains that valid reading.
 

@@ -67,5 +67,17 @@
   "sound_settings": "Son des alertes",
   "volume": "Volume",
   "preview": "Écouter",
-  "sound_error": "Impossible d’ouvrir les réglages audio."
+  "sound_error": "Impossible d’ouvrir les réglages audio.",
+  "startup": "Démarrer avec Windows",
+  "startup_error": "Impossible de modifier le démarrage.",
+  "updates": "Mises à jour",
+  "auto_check": "Recherche automatique",
+  "checking": "Vérification…",
+  "check_now": "Vérifier maintenant",
+  "current": "Aucune nouvelle version stable.",
+  "offline_update": "Accès indisponible. Ouvrir les versions sur GitHub ?",
+  "invalid_update": "Version invalide ou installateur manquant.",
+  "update": "Mettre à jour",
+  "later": "Plus tard",
+  "ignore": "Ignorer cette version"
 }

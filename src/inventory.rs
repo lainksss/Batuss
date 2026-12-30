@@ -1,6 +1,7 @@
 use batuss::Battery;
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)] // Diagnostic fields are printed by the DEV binary only.
 pub struct Collection {
     pub container: Option<u128>,
     pub product: String,
@@ -67,6 +68,8 @@ impl Inventory {
     }
 }
 
+#[cfg(any(feature = "dev", test))]
+#[allow(dead_code)] // Both binaries compile under --all-features.
 pub fn simulated() -> Inventory {
     let mut inventory = Inventory::default();
     for (container, interface, raw) in [
@@ -127,4 +130,17 @@ fn fallback_is_scoped_to_the_current_container() {
     assert!(!inventory.has_reading(Some(43)));
     assert!(!inventory.has_reading(None));
     assert_eq!(inventory.groups.len(), 1);
+}
+pub(crate) fn best(group: &[Collection]) -> &Collection {
+    group
+        .iter()
+        .max_by_key(|item| match item.battery {
+            Ok(Battery::Percent(_)) => 5,
+            Ok(Battery::Level(_) | Battery::Scale { .. } | Battery::NoBattery) => 4,
+            _ if matches!(item.source, "USB" | "Bluetooth") => 0,
+            _ if item.source != "Windows" => 3,
+            Err(_) | Ok(Battery::Invalid(_)) => 2,
+            _ => 1,
+        })
+        .expect("inventory groups are nonempty")
 }

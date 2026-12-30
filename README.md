@@ -1,8 +1,7 @@
 # Batuss
 
 Windows 11 peripheral battery monitor, early hardware qualification build.
-The current deliverable is a DEV executable with console and Windows tray modes. The default build contains
-the battery model only. No installer or startup entry yet.
+The stable Windows app runs in the notification area. See [Windows distribution](docs/distribution.md) for installation, startup and updates. The DEV executable adds console diagnostics and keeps separate settings.
 
 **AI-assisted development.** Batuss is built with help from OpenAI Codex for
 protocol research, Rust implementation, automated tests and documentation.

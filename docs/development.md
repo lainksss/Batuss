@@ -32,7 +32,7 @@ Pass one application argument per run. With no arguments, [main.rs](../src/main.
 ## Optimized executable
 
 ~~~powershell
-cargo build --locked --release --features dev
+cargo build --locked --release --features dev --bin Batuss-Dev
 .\target\release\Batuss-Dev.exe --tray
 ~~~
 
@@ -46,3 +46,5 @@ The default profile produces `target\debug\Batuss-Dev.exe`. Both profiles share 
 - Press **Ctrl+C** in the terminal running `--watch` to end console monitoring.
 
 If resource compilation fails, check the Windows SDK installation. [build.rs](../build.rs) searches for its resource compiler. Set `$env:RC` to the full path of `rc.exe` to override discovery.
+
+For the stable GUI use `cargo run --locked --bin Batuss`. See [Windows distribution](distribution.md) for packaging.

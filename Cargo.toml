@@ -3,10 +3,16 @@ name = "batuss"
 version = "0.1.0"
 edition = "2024"
 publish = false
+default-run = "Batuss-Dev"
 
 [features]
-dev = ["dep:serde","dep:serde_json","dep:windows-sys","dep:image", "dep:hidapi", "dep:windows", "dep:windows-collections", "dep:windows-future"]
+dev = []
+public-releases = []
 simulator = ["dev"]
+
+[[bin]]
+name = "Batuss"
+path = "src/stable.rs"
 
 [[bin]]
 name = "Batuss-Dev"
@@ -14,13 +20,13 @@ path = "src/main.rs"
 required-features = ["dev"]
 
 [dependencies]
-hidapi = { version = "2.6", default-features = false, features = ["windows-native"], optional = true }
-windows = { version = "0.62", features = ["Devices_Enumeration", "Win32_System_WinRT", "Win32_System_Power", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_XboxController", "Devices_Bluetooth_GenericAttributeProfile", "Storage_Streams", "Devices_HumanInterfaceDevice", "Win32_Devices_HumanInterfaceDevice", "Win32_Storage_FileSystem", "Win32_Security"], optional = true }
+hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
+windows = { version = "0.62", features = ["Devices_Enumeration", "Win32_System_WinRT", "Win32_System_Power", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_XboxController", "Devices_Bluetooth_GenericAttributeProfile", "Storage_Streams", "Devices_HumanInterfaceDevice", "Win32_Devices_HumanInterfaceDevice", "Win32_Storage_FileSystem", "Win32_Security"] }
 
-windows-collections = { version = "0.3", optional = true }
+windows-collections = { version = "0.3" }
 
-windows-future = { version = "0.3", optional = true }
-serde = {version="1", features=["derive"],optional=true}
-serde_json = {version="1",optional=true}
-image = {version="0.25",default-features=false,features=["ico","png"],optional=true}
-windows-sys = {version="0.61",optional=true,features=["Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_Graphics_Gdi","Win32_Graphics_Dwm","Win32_UI_HiDpi","Win32_System_LibraryLoader","Win32_System_Registry","Win32_Globalization","Win32_UI_Controls_Dialogs","Win32_UI_Input_KeyboardAndMouse","Win32_System_Console","Win32_Media_Audio"]}
+windows-future = { version = "0.3" }
+serde = {version="1", features=["derive"]}
+serde_json = {version="1"}
+image = {version="0.25",default-features=false,features=["ico","png"]}
+windows-sys = {version="0.61",features=["Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_Graphics_Gdi","Win32_Graphics_Dwm","Win32_UI_HiDpi","Win32_System_LibraryLoader","Win32_System_Registry","Win32_Globalization","Win32_UI_Controls_Dialogs","Win32_UI_Input_KeyboardAndMouse","Win32_System_Console","Win32_Media_Audio"]}

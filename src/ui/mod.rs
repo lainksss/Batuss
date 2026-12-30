@@ -1,6 +1,8 @@
 //! All HWND and GDI resources stay on the message thread. Workers only post wakeups.
 #![allow(unsafe_op_in_unsafe_fn)]
 mod notifications;
+mod releases;
+const RELEASE: u32 = WM_APP + 10;
 mod panel;
 pub enum Update {
     Read(Inventory, bool),
@@ -68,6 +70,7 @@ struct Ui {
     rx: Receiver<Update>,
     edit: HWND,
     editing: usize,
+    releases: releases::Checks,
 }
 unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
@@ -107,9 +110,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         _ => DefWindowProcW(h, m, w, l),
     }
 }
-const CLASS: &str = "Batuss-Dev.Tray.1";
+const CLASS: &str = if crate::DEV {
+    "Batuss-Dev.Tray.1"
+} else {
+    "Batuss.Tray.1"
+};
 pub fn quit() -> Result<(), Box<dyn std::error::Error>> {
-    // SAFETY: address only our DEV top-level window, even while hidden.
+    // SAFETY: address only this edition’s top-level window, even while hidden.
     unsafe {
         let h = FindWindowW(wide(CLASS).as_ptr(), null());
         if !h.is_null() && PostMessageW(h, WM_CLOSE, 0, 0) == 0 {
@@ -118,8 +125,8 @@ pub fn quit() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
-pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-    if cfg!(feature = "simulator") {
+pub fn run(silent: bool) -> Result<(), Box<dyn std::error::Error>> {
+    if crate::DEV && cfg!(feature = "simulator") {
         return Err("Use a DEV build without simulator".into());
     }
     // SAFETY: handles are created and released on this UI thread, no callbacks borrow Ui.
@@ -128,7 +135,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let class = wide(CLASS);
         let old = FindWindowW(class.as_ptr(), null());
         if !old.is_null() {
-            PostMessageW(old, OPEN, 0, 0);
+            if !silent {
+                PostMessageW(old, OPEN, 0, 0);
+            }
             return Ok(());
         }
         TASKBAR.store(
@@ -165,6 +174,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             rx,
             edit: null_mut(),
             editing: 0,
+            releases: Default::default(),
         };
         u.sync();
         if u.icons.is_empty() {
@@ -177,7 +187,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 PostMessageW(id as HWND, WM_APP + 9, 0, 0);
             }
         });
-        u.open(false);
+        if !silent {
+            u.open(false);
+        }
+        u.check_release(false);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             match msg.message {
@@ -198,7 +211,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 ICON => {}
                 OPEN => u.open(true),
 
+                RELEASE => u.receive_release(),
                 UPDATE => {
+                    u.receive_release();
+                    u.check_release(false);
                     while let Ok(data) = u.rx.try_recv() {
                         match data {
                             Update::Invalidate(power) => {
@@ -321,7 +337,7 @@ impl Ui {
         MessageBoxW(
             self.h,
             wide(self.l.t(k)).as_ptr(),
-            wide("Batuss DEV").as_ptr(),
+            wide(crate::NAME).as_ptr(),
             MB_ICONWARNING,
         );
     }
@@ -403,11 +419,12 @@ impl Ui {
         let mut y = 96;
         GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi, &mut y);
         self.scale = dpi as f32 / 96.;
-        let capacity =
-            (((r.bottom - r.top - 24) as f32 / self.scale - 56.) / 42.).clamp(1., 7.) as usize;
+        let banner = if self.releases.tag.is_some() { 38 } else { 0 };
+        let capacity = (((r.bottom - r.top - 24) as f32 / self.scale - 56. - banner as f32) / 42.)
+            .clamp(1., 7.) as usize;
         self.rows = self.visible().len().clamp(1, 7).min(capacity);
         let w = self.px(350).min(r.right - r.left);
-        let ht = self.px(56 + 42 * self.rows as i32);
+        let ht = self.px(56 + banner + 42 * self.rows as i32);
         let x = self
             .moved
             .map_or_else(|| p.x - w / 2, |pt| pt.x)
@@ -446,7 +463,7 @@ unsafe fn create_panel(class: &[u16]) -> HWND {
     CreateWindowExW(
         WS_EX_APPWINDOW,
         class.as_ptr(),
-        wide("Batuss DEV").as_ptr(),
+        wide(crate::NAME).as_ptr(),
         WS_POPUP | WS_BORDER | WS_CLIPCHILDREN | WS_MINIMIZEBOX,
         0,
         0,

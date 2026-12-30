@@ -265,7 +265,7 @@ impl Ui {
             } else {
                 lines.join("\n")
             };
-            set(1, brand(), &format!("Batuss DEV\n{s}"));
+            set(1, brand(), &format!("{}\n{s}", crate::NAME));
         }
         for &id in &self.icons {
             if !keep.contains(&id) {

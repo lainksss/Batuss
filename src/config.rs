@@ -71,6 +71,7 @@ impl Device {
 #[serde(default)]
 pub struct Config {
     pub version: u32,
+    pub updates: crate::updates::Preferences,
     pub notifications: bool,
     pub defaults: crate::alerts::Rules,
     pub language: usize,
@@ -82,13 +83,13 @@ pub struct Config {
     pub locked: bool,
 }
 pub fn dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("APPDATA").expect("APPDATA")).join(
-        if cfg!(feature = "simulator") {
-            "Batuss-Simulator"
-        } else {
-            "Batuss-Dev"
-        },
-    )
+    PathBuf::from(std::env::var_os("APPDATA").expect("APPDATA")).join(if !crate::DEV {
+        "Batuss"
+    } else if cfg!(feature = "simulator") {
+        "Batuss-Simulator"
+    } else {
+        "Batuss-Dev"
+    })
 }
 static HIDDEN: std::sync::Mutex<Vec<u128>> = std::sync::Mutex::new(Vec::new());
 pub fn paused(id: Option<u128>) -> bool {

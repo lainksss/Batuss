@@ -25,4 +25,4 @@ cargo run --locked --features dev -- --tray
 - Batuss preserves the precision reported by the device. An unavailable reading never counts as 0%.
 - A catalog match may still need testing on physical hardware. The [project README](../README.md) lists experimental protocols and driver references.
 
-These guides cover the current DEV build. A stable distribution and an installer are still pending.
+See [Windows distribution](distribution.md) for packaging, installation and release checks.

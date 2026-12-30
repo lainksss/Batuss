@@ -67,5 +67,17 @@
   "sound_settings": "Alert sound",
   "volume": "Volume",
   "preview": "Preview",
-  "sound_error": "Could not open sound settings."
+  "sound_error": "Could not open sound settings.",
+  "startup": "Start with Windows",
+  "startup_error": "Could not change startup settings.",
+  "updates": "Updates",
+  "auto_check": "Check automatically",
+  "checking": "Checking…",
+  "check_now": "Check now",
+  "current": "No new stable version is available.",
+  "offline_update": "Release service unavailable. Open GitHub releases?",
+  "invalid_update": "Invalid release or missing installer.",
+  "update": "Update",
+  "later": "Later",
+  "ignore": "Ignore this version"
 }

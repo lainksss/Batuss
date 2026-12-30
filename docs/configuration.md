@@ -2,7 +2,7 @@
 
 [Contents](README.md) · [Windows interface](interface.md)
 
-[config.rs](../src/config.rs) loads DEV preferences from `%APPDATA%\Batuss-Dev\config.json`. Debug and release builds of the DEV executable share this file. Imported icons live in the `icons` subdirectory.
+[config.rs](../src/config.rs) loads DEV preferences from `%APPDATA%\Batuss-Dev\config.json`. Debug and release builds of the DEV executable share this file. Stable uses `%APPDATA%\Batuss\config.json`. Imported icons live in the `icons` subdirectory.
 
 ## Inspect preferences
 
@@ -23,6 +23,7 @@ $config.devices | Select-Object product, alias, kind, mode, hidden, pin
 | `language` | 0 system, 1 French, 2 English. |
 | `theme` | 0 system, 1 light, 2 dark. |
 | `notifications` | Master switch for tray alerts. Defaults to false. |
+| `updates` | Automatic checks, last attempt in Unix seconds and ignored version. See [distribution](distribution.md). |
 | `defaults` | Shared [alert rules](alerts.md) for devices without overrides. |
 | `hide_main` | Hides the main icon while another tray icon remains available. |
 | `window_position` | Top-left coordinates `[x, y]` or `null`. Negative values are valid for monitors to the left of or above the primary display. |
