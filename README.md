@@ -8,6 +8,8 @@ the battery model only. No installer or startup entry yet.
 protocol research, Rust implementation, automated tests and documentation.
 Battery readings run locally and require no AI service.
 
+[Technical documentation](docs/README.md)
+
 ## Run Batuss in development
 
 ### Start the Windows panel
