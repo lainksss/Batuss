@@ -25,6 +25,15 @@ Private builds require GitHub CLI in a supported Program Files or local app data
 
 ## Publishing
 
-Protect version tags in repository settings before enabling releases. Pushing a tag matching the Cargo version (for example `v0.1.0`) triggers the [release workflow](../.github/workflows/release.yml). It selects the update client from repository visibility, runs Rust checks and packages the app. A [runner-only test](../scripts/test-installer.ps1) installs, reinstalls the same version and uninstalls silently. Test upgrades from an older release separately before shipping changes to migration logic.
+Protect version tags in repository settings before enabling releases. Push a new stable tag on the commit to release. For example, after pushing the branch, run
+
+~~~powershell
+git tag v0.1.3
+git push origin v0.1.3
+~~~
+
+Choose an unused version. The [version script](../scripts/set-release-version.ps1) applies the tag to the Batuss package in Cargo.toml and Cargo.lock inside the runner before testing. No version commit is needed. Local builds keep the checked-in version. Each tag component must be between 0 and 65535 with no leading zeros.
+
+Pushing the tag triggers the [release workflow](../.github/workflows/release.yml). It selects the update client from repository visibility, runs Rust checks and packages the app. A [runner-only test](../scripts/test-installer.ps1) installs, reinstalls the same version and uninstalls silently. Test upgrades from an older release separately before shipping changes to migration logic.
 
 Only the publishing job has write access. It checks the artifact hash, creates a draft with both files and publishes it. Inspect any existing draft before retrying a failed publication.

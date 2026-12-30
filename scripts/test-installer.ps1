@@ -4,7 +4,10 @@ $data = "$env:APPDATA\Batuss"
 $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'Batuss.lnk'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 function Get-BatussStartup {
-    Get-ItemPropertyValue -LiteralPath $run -Name Batuss -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $run) {
+        # The value is absent before installation and after startup is disabled.
+        return (Get-Item -LiteralPath $run).GetValue('Batuss', $null)
+    }
 }
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     (Test-Path $dir) -or (Test-Path $data) -or (Test-Path $link) -or
